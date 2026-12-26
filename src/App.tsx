@@ -10,7 +10,7 @@ import {
   formatCents,
   formatSettlementForChat,
 } from './engine/splitCalculator';
-import { scanReceipt } from './services/ocrService';
+import { scanReceipt, scanReceiptWithTesseract } from './services/ocrService';
 import {
   clearAllHistory,
   deleteHistoryRecord,
@@ -122,6 +122,35 @@ export function App() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to scan receipt image';
+      showToast(msg, 'info');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleOfflineScan = async (file: File) => {
+    setIsScanning(true);
+    setScanProgress(5);
+    setScanStatus('Reading receipt offline…');
+    setActiveView('studio');
+    setMobileTab('receipt');
+
+    try {
+      const scanned = await scanReceiptWithTesseract(file, (pct, status) => {
+        setScanProgress(pct);
+        setScanStatus(status);
+      });
+      setReceipt(scanned);
+      setSelectedItemIds([]);
+      setHoveredItemId(null);
+      setFocusedItemId(null);
+      showToast(
+        `Extracted ${scanned.items.length} item${
+          scanned.items.length === 1 ? '' : 's'
+        } offline`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Offline scan failed';
       showToast(msg, 'info');
     } finally {
       setIsScanning(false);
@@ -423,6 +452,15 @@ export function App() {
                       ? () => {
                           if (lastUploadedFileRef.current) {
                             void handleUploadFile(lastUploadedFileRef.current);
+                          }
+                        }
+                      : undefined
+                  }
+                  onOfflineScan={
+                    lastUploadedFileRef.current
+                      ? () => {
+                          if (lastUploadedFileRef.current) {
+                            void handleOfflineScan(lastUploadedFileRef.current);
                           }
                         }
                       : undefined

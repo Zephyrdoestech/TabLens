@@ -679,7 +679,7 @@ export function validateVisionPayload(raw: unknown): {
 function compressImageForProxy(img: HTMLImageElement): string {
   const natW = img.naturalWidth || img.width || 800;
   const natH = img.naturalHeight || img.height || 1200;
-  const maxDim = 1600;
+  const maxDim = 1024;
   const ratio = natW > maxDim || natH > maxDim ? Math.min(maxDim / natW, maxDim / natH) : 1;
 
   const canvas = document.createElement('canvas');
@@ -691,10 +691,10 @@ function compressImageForProxy(img: HTMLImageElement): string {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.85);
+  return canvas.toDataURL('image/jpeg', 0.8);
 }
 
-const SCAN_TIMEOUT_MS = 28_000;
+const SCAN_TIMEOUT_MS = 48_000;
 
 /**
  * Scans an uploaded receipt image via `/api/scan-receipt`, falling back to
@@ -790,7 +790,7 @@ export async function scanReceipt(
     }
     const isTimeout = err instanceof DOMException && err.name === 'AbortError';
     const message = isTimeout
-      ? 'Receipt scan timed out after 28s. Please retry.'
+      ? 'Receipt scan timed out. Please retry or use Offline Scan.'
       : err instanceof Error
         ? err.message
         : 'Unable to reach receipt scanner.';

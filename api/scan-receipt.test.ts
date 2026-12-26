@@ -298,11 +298,13 @@ describe('api/scan-receipt', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('gemini-3.5-flash:generateContent');
   });
 
-  it('prefers flash models over non-flash models and cascades past 429', async () => {
+  it('prefers flash models over non-flash models, sets minimal thinking on Gemini 3, and cascades past 429', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
 
     const calledModels: string[] = [];
-    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+    let gemini35ThinkingLevel: string | undefined;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.includes('/v1beta/models/gemini-2.5-flash:generateContent')) {
         calledModels.push('gemini-2.5-flash');
         return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
@@ -330,6 +332,10 @@ describe('api/scan-receipt', () => {
       }
       if (url.includes('/v1beta/models/gemini-3.5-flash:generateContent')) {
         calledModels.push('gemini-3.5-flash');
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          generationConfig?: { thinkingConfig?: { thinkingLevel?: string } };
+        };
+        gemini35ThinkingLevel = parsedBody.generationConfig?.thinkingConfig?.thinkingLevel;
         return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
       }
       if (url.includes('/v1beta/models/gemini-2.5-flash-lite:generateContent')) {
@@ -366,12 +372,13 @@ describe('api/scan-receipt', () => {
     );
 
     expect(res.status).toBe(200);
-    // Flash models tried before gemini-4-carbon, and 429 on gemini-3.5-flash cascaded cleanly
+    // gemini-3.5-flash tried with MINIMAL thinking, cascaded past 429 to 2.5-flash-lite, never 4-carbon
     expect(calledModels).toEqual([
       'gemini-2.5-flash',
       'gemini-3.5-flash',
       'gemini-2.5-flash-lite',
     ]);
+    expect(gemini35ThinkingLevel).toBe('MINIMAL');
   });
 
   it('enforces per-IP rate limit (429 after 15 requests)', async () => {

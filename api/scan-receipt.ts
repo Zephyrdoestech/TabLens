@@ -24,7 +24,8 @@ const MAX_CONTENT_LENGTH_BYTES = 9_000_000;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
 const RATE_LIMIT_PRUNE_THRESHOLD = 500;
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const TOTAL_SCAN_TIMEOUT_MS = 45_000;
+const PER_MODEL_TIMEOUT_MS = 12_000;
 
 const EXCLUDED_MODEL_TOKENS = [
   'embedding',
@@ -174,7 +175,8 @@ function scoreGeminiModel(id: string): number {
   let score = major * 100 + minor * 10;
   // Always rank Flash models ahead of non-flash paid/preview models (e.g. carbon/pro)
   if (lower.includes('flash')) score += 10_000;
-  if (lower.includes('lite')) score += 20;
+  // Prioritize ultra-fast, high-quota flash-lite models within the same generation
+  if (lower.includes('lite')) score += 50;
   else if (lower.includes('flash')) score += 25;
   if (lower.includes('pro')) score += 15;
   if (lower.includes('preview') || lower.includes('exp')) score -= 15;
@@ -183,12 +185,17 @@ function scoreGeminiModel(id: string): number {
 
 async function discoverGeminiModels(
   apiKey: string,
-  signal: AbortSignal
+  parentSignal: AbortSignal
 ): Promise<string[]> {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 6_000);
+
   try {
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
       method: 'GET',
-      signal,
+      signal: controller.signal,
       headers: {
         'x-goog-api-key': apiKey,
       },
@@ -217,6 +224,9 @@ async function discoverGeminiModels(
     return candidates.slice(0, 8);
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -225,53 +235,65 @@ async function callGeminiModel(
   apiKey: string,
   mimeType: string,
   base64Data: string,
-  signal: AbortSignal
+  parentSignal: AbortSignal
 ): Promise<Response> {
-  const sendRequest = (includeThinkingBudget: boolean) => {
-    const generationConfig: Record<string, unknown> = {
-      temperature: 0.1,
-      responseMimeType: 'application/json',
-    };
-    if (includeThinkingBudget) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+  const sendRequest = async (includeThinkingConfig: boolean): Promise<Response> => {
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort();
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
 
-    return fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent`,
-      {
-        method: 'POST',
-        signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: VISION_SYSTEM_PROMPT },
-                { inline_data: { mime_type: mimeType, data: base64Data } },
-              ],
-            },
-          ],
-          generationConfig,
-        }),
+    try {
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.1,
+        maxOutputTokens: 1536,
+        responseMimeType: 'application/json',
+      };
+
+      if (includeThinkingConfig) {
+        if (/^gemini-3/i.test(model)) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        } else if (/^gemini-2\.5/i.test(model)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
       }
-    );
+
+      return await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent`,
+        {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: VISION_SYSTEM_PROMPT },
+                  { inline_data: { mime_type: mimeType, data: base64Data } },
+                ],
+              },
+            ],
+            generationConfig,
+          }),
+        }
+      );
+    } finally {
+      clearTimeout(timer);
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
   };
 
-  const useThinkingZero = model === 'gemini-2.5-flash';
-  const res = await sendRequest(useThinkingBudgetFlag(useThinkingZero));
-  if (useThinkingZero && res.status === 400) {
+  const supportsThinkingConfig = /^gemini-(2\.5|3)/i.test(model);
+  const res = await sendRequest(supportsThinkingConfig);
+  if (supportsThinkingConfig && res.status === 400 && !parentSignal.aborted) {
     return sendRequest(false);
   }
   return res;
-}
-
-function useThinkingBudgetFlag(enabled: boolean): boolean {
-  return enabled;
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -374,7 +396,7 @@ export async function POST(request: Request): Promise<Response> {
   const base64Data = match[2];
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), TOTAL_SCAN_TIMEOUT_MS);
 
   try {
     let rawJsonText = '';
@@ -391,39 +413,13 @@ export async function POST(request: Request): Promise<Response> {
 
       let activeRes: Response | null = null;
       let lastModel = initialCandidates[0] ?? 'gemini-2.5-flash';
+      let lastTimedOut = false;
       const shouldCascade = (status: number) =>
         status === 404 || status === 429 || status === 403 || status === 400;
 
-      for (const model of initialCandidates) {
+      const tryModel = async (model: string): Promise<boolean> => {
         lastModel = model;
-        const res = await callGeminiModel(
-          model,
-          geminiKey,
-          mimeType,
-          base64Data,
-          controller.signal
-        );
-        if (res.ok) {
-          cachedWorkingGeminiModel = model;
-          activeRes = res;
-          break;
-        }
-        activeRes = res;
-        if (!shouldCascade(res.status)) {
-          break;
-        }
-      }
-
-      // If initial models failed with 404/429/403, discover active models and cascade
-      if ((!activeRes || !activeRes.ok) && (!activeRes || shouldCascade(activeRes.status))) {
-        const discovered = await discoverGeminiModels(geminiKey, controller.signal);
-        const triedSet = new Set(initialCandidates);
-        const freshCandidates = discovered
-          .filter((m) => !triedSet.has(m))
-          .slice(0, 6);
-
-        for (const model of freshCandidates) {
-          lastModel = model;
+        try {
           const res = await callGeminiModel(
             model,
             geminiKey,
@@ -434,17 +430,55 @@ export async function POST(request: Request): Promise<Response> {
           if (res.ok) {
             cachedWorkingGeminiModel = model;
             activeRes = res;
-            break;
+            lastTimedOut = false;
+            return true;
           }
           activeRes = res;
-          if (!shouldCascade(res.status)) {
-            break;
+          lastTimedOut = false;
+          return !shouldCascade(res.status);
+        } catch (err) {
+          if (controller.signal.aborted) {
+            throw err;
+          }
+          // Per-model 12s timeout or transient abort — cascade to next model
+          lastTimedOut = err instanceof DOMException && err.name === 'AbortError';
+          return false;
+        }
+      };
+
+      for (const model of initialCandidates) {
+        if (await tryModel(model)) break;
+      }
+
+      if (!activeRes || !activeRes.ok) {
+        if (
+          !activeRes ||
+          lastTimedOut ||
+          shouldCascade((activeRes as Response).status)
+        ) {
+          const discovered = await discoverGeminiModels(geminiKey, controller.signal);
+          const triedSet = new Set(initialCandidates);
+          const freshCandidates = discovered
+            .filter((m) => !triedSet.has(m))
+            .slice(0, 6);
+
+          for (const model of freshCandidates) {
+            if (await tryModel(model)) break;
           }
         }
       }
 
-      if (!activeRes || !activeRes.ok) {
-        const statusCode = activeRes?.status ?? 404;
+      if (!activeRes || !(activeRes as Response).ok) {
+        if (lastTimedOut && !activeRes) {
+          return jsonResponse(
+            {
+              error: `Receipt scan timed out on ${lastModel}. Try again or use Offline Scan.`,
+            },
+            504,
+            secHeaders
+          );
+        }
+        const statusCode = (activeRes as Response | null)?.status ?? 404;
         return jsonResponse(
           {
             error: `Receipt scanner upstream error (HTTP ${statusCode} on ${lastModel}).`,
@@ -454,7 +488,7 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
 
-      const data = (await activeRes.json()) as {
+      const data = (await (activeRes as Response).json()) as {
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;
