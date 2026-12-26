@@ -665,7 +665,17 @@ export function ItemAssigner({
 
           <div className="grid grid-cols-3 gap-2">
             <label className="block">
-              <span className="text-[11px] font-medium text-slate-500">Tax (₱)</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-medium text-slate-500">Tax (₱)</span>
+                {receipt.taxIncluded && receipt.taxCents === 0 && (
+                  <span
+                    className="rounded bg-emerald-50 px-1 py-0.2 text-[9px] font-semibold text-emerald-700"
+                    title="VAT is already included in item prices"
+                  >
+                    VAT incl.
+                  </span>
+                )}
+              </div>
               <input
                 type="number"
                 step="0.01"
@@ -734,8 +744,21 @@ export function ItemAssigner({
             </label>
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
-            <span>Receipt Grand Total</span>
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span>Receipt Grand Total</span>
+              {receipt.printedTotalCents && receipt.printedTotalCents > 0 && (
+                grandTotalCents === receipt.printedTotalCents ? (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    Matches receipt
+                  </span>
+                ) : (
+                  <span className="tabular-nums-mono rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                    Receipt: {formatCents(receipt.printedTotalCents)}
+                  </span>
+                )
+              )}
+            </div>
             <span className="tabular-nums-mono text-base">
               {formatCents(grandTotalCents)}
             </span>

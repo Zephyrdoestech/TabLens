@@ -127,7 +127,31 @@ describe('parseReceiptLines', () => {
     expect(result.items[0].name).toBe('ID Photo Package');
     expect(result.items[0].quantity).toBe(2);
     expect(result.items[0].totalPriceCents).toBe(12000);
-    expect(result.taxCents).toBe(1286);
+    expect(result.taxCents).toBe(0);
+    expect(result.taxIncluded).toBe(true);
+    expect(result.printedTotalCents).toBe(12000);
+  });
+
+  it('prevents double-counting VAT on Philippine supermarket VAT-inclusive receipts', () => {
+    const result = parseReceiptLines([
+      { text: 'Self Service Supermarket', confidence: 0.95 },
+      { text: 'MAYA HOTCAKE MIX 70.00V', confidence: 0.95 },
+      { text: 'CLEAR SHAMPOO 279.00V', confidence: 0.95 },
+      { text: 'SANICARE COTTON 38.00V', confidence: 0.95 },
+      { text: 'CENTURY TUNA AFRITADA 82.00V', confidence: 0.95 },
+      { text: 'HUNTS PORK BEANS 124.00V', confidence: 0.95 },
+      { text: 'JOY DISH LIQUID 160.00V', confidence: 0.95 },
+      { text: 'CENTURY TUNA ADOBO 84.00V', confidence: 0.95 },
+      { text: 'CHEERS TRASH BAG 58.00V', confidence: 0.95 },
+      { text: 'Total 895.00', confidence: 0.98 },
+      { text: 'Vatable 799.11', confidence: 0.95 },
+      { text: 'VAT Amount 95.89', confidence: 0.95 },
+    ]);
+
+    expect(result.items).toHaveLength(8);
+    expect(result.printedTotalCents).toBe(89500);
+    expect(result.taxCents).toBe(0);
+    expect(result.taxIncluded).toBe(true);
   });
 });
 
@@ -163,5 +187,62 @@ describe('validateVisionPayload', () => {
   it('throws on non-object payload', () => {
     expect(() => validateVisionPayload(null)).toThrow();
     expect(() => validateVisionPayload(['bad'])).toThrow();
+  });
+
+  it('zeros double-counted VAT on VAT-inclusive PH receipts and converts box_2d to bbox', () => {
+    const validated = validateVisionPayload({
+      merchantName: 'Self-Service Supermarket',
+      date: '2022-11-09',
+      total: 895,
+      tax: 95.89,
+      tip: 0,
+      discount: 0,
+      items: [
+        {
+          name: 'Maya Original Hotcake Mix',
+          quantity: 2,
+          unitPrice: 35,
+          totalPrice: 70,
+          category: 'Groceries',
+          box_2d: [182, 210, 240, 780],
+        },
+        { name: 'Clear Shampoo Complete', quantity: 1, unitPrice: 279, totalPrice: 279, category: 'Groceries' },
+        { name: 'Sanicare Absorbent Cotton', quantity: 1, unitPrice: 38, totalPrice: 38, category: 'Other' },
+        { name: 'Century Tuna Afritada', quantity: 2, unitPrice: 41, totalPrice: 82, category: 'Food' },
+        { name: "Hunt's Pork & Beans 390g", quantity: 2, unitPrice: 62, totalPrice: 124, category: 'Food' },
+        { name: 'Joy Dishwashing Liquid Anti-Bac', quantity: 2, unitPrice: 80, totalPrice: 160, category: 'Groceries' },
+        { name: 'Century Tuna Adobo', quantity: 2, unitPrice: 42, totalPrice: 84, category: 'Food' },
+        { name: 'Cheers Trash Bag Black', quantity: 1, unitPrice: 58, totalPrice: 58, category: 'Other' },
+      ],
+    });
+
+    expect(validated.taxCents).toBe(0);
+    expect(validated.taxIncluded).toBe(true);
+    expect(validated.printedTotalCents).toBe(89500);
+    expect(validated.items[0].bbox).toEqual({
+      x: 0.21,
+      y: 0.182,
+      width: 0.57,
+      height: 0.058,
+    });
+  });
+
+  it('preserves tax on tax-exclusive receipts where total equals items + tax + tip - discount', () => {
+    const validated = validateVisionPayload({
+      merchantName: 'Osteria Verde',
+      date: '2026-12-19',
+      total: 53.35,
+      tax: 3.85,
+      tip: 9.0,
+      discount: 5.0,
+      items: [
+        { name: 'Pasta', quantity: 1, unitPrice: 26, totalPrice: 26, category: 'Food' },
+        { name: 'Burger', quantity: 1, unitPrice: 19.5, totalPrice: 19.5, category: 'Food' },
+      ],
+    });
+
+    expect(validated.taxCents).toBe(385);
+    expect(validated.taxIncluded).toBe(false);
+    expect(validated.printedTotalCents).toBe(5335);
   });
 });

@@ -27,6 +27,7 @@ interface ReceiptViewerProps {
   isScanning: boolean;
   scanProgress: number;
   scanStatus: string;
+  previewImageUrl?: string | null;
 }
 
 export function ReceiptViewer({
@@ -41,6 +42,7 @@ export function ReceiptViewer({
   isScanning,
   scanProgress,
   scanStatus,
+  previewImageUrl,
 }: ReceiptViewerProps) {
   const [zoom, setZoom] = useState(1);
   const [showBoxes, setShowBoxes] = useState(true);
@@ -160,18 +162,50 @@ export function ReceiptViewer({
 
         {/* OCR Scanning overlay */}
         {isScanning && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-white/85 p-6 backdrop-blur-xs">
-            <Loader2 className="h-7 w-7 animate-spin text-emerald-600" />
-            <p className="mt-3 text-sm font-semibold text-slate-900">{scanStatus}</p>
-            <div className="mt-3 h-2 w-48 overflow-hidden rounded-full bg-slate-200">
-              <div
-                className="h-full rounded-full bg-emerald-500 transition-all duration-200"
-                style={{ width: `${Math.max(8, scanProgress)}%` }}
-              />
-            </div>
-            <p className="tabular-nums-mono mt-1.5 text-xs text-slate-500">
-              {scanProgress}%
-            </p>
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[1px]">
+            {previewImageUrl ? (
+              <div className="relative flex max-h-full w-full max-w-[330px] flex-col items-center">
+                <div className="relative w-full overflow-hidden rounded-lg border border-emerald-400/50 bg-white shadow-lg">
+                  <img
+                    src={previewImageUrl}
+                    alt="Receipt being scanned"
+                    className="block max-h-[58vh] w-full object-contain"
+                  />
+                  <div className="animate-scan-sweep pointer-events-none absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_12px_rgba(16,185,129,0.9)]" />
+                </div>
+                <div className="mt-3 w-full rounded-xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-md backdrop-blur-sm">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                      {scanStatus}
+                    </span>
+                    <span className="tabular-nums-mono font-medium text-slate-500">
+                      {scanProgress}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${Math.max(8, scanProgress)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white/95 p-6 shadow-md backdrop-blur-xs">
+                <Loader2 className="h-7 w-7 animate-spin text-emerald-600" />
+                <p className="mt-3 text-sm font-semibold text-slate-900">{scanStatus}</p>
+                <div className="mt-3 h-2 w-48 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: `${Math.max(8, scanProgress)}%` }}
+                  />
+                </div>
+                <p className="tabular-nums-mono mt-1.5 text-xs text-slate-500">
+                  {scanProgress}%
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -210,7 +244,7 @@ export function ReceiptViewer({
                 const isAssigned = item.assignedFriendIds.length > 0;
 
                 let boxClasses =
-                  'border border-transparent hover:border-slate-400/70 hover:bg-slate-900/5';
+                  'border border-indigo-400/35 bg-indigo-500/[0.04] hover:border-indigo-500 hover:bg-indigo-500/12';
                 if (isHovered || isSelected) {
                   boxClasses =
                     'border-2 border-indigo-600 bg-indigo-500/12 ring-2 ring-indigo-500/25 z-10';

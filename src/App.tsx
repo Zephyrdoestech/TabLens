@@ -51,12 +51,15 @@ export function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [scanStatus, setScanStatus] = useState('');
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
 
   const [history, setHistory] = useState<SavedReceiptRecord[]>(() => loadHistory());
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'info' } | null>(
     null
   );
   const toastTimerRef = useRef<number | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const lastUploadedFileRef = useRef<File | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -68,6 +71,12 @@ export function App() {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (progressTimerRef.current !== null) {
+        window.clearInterval(progressTimerRef.current);
+      }
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
       }
     };
   }, []);
@@ -106,17 +115,54 @@ export function App() {
     setActiveView('studio');
   };
 
-  const handleUploadFile = async (file: File) => {
-    lastUploadedFileRef.current = file;
+  const startScanPreview = (file: File, initialStatus: string, easeProgress: boolean) => {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    previewUrlRef.current = objectUrl;
+    setPendingPreviewUrl(objectUrl);
     setIsScanning(true);
-    setScanProgress(5);
-    setScanStatus('Starting receipt scan…');
+    setScanProgress(8);
+    setScanStatus(initialStatus);
     setActiveView('studio');
     setMobileTab('receipt');
 
+    if (easeProgress) {
+      progressTimerRef.current = window.setInterval(() => {
+        setScanProgress((prev) => {
+          if (prev < 45 || prev >= 86) return prev;
+          return Math.min(86, prev + 4);
+        });
+      }, 350);
+    }
+  };
+
+  const stopScanPreview = () => {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPendingPreviewUrl(null);
+    setIsScanning(false);
+  };
+
+  const handleUploadFile = async (file: File) => {
+    lastUploadedFileRef.current = file;
+    startScanPreview(file, 'Starting receipt scan…', true);
+
     try {
       const scanned = await scanReceipt(file, (pct, status) => {
-        setScanProgress(pct);
+        setScanProgress((prev) => Math.max(prev, pct));
         setScanStatus(status);
       });
       setReceipt(scanned);
@@ -138,20 +184,16 @@ export function App() {
       const msg = err instanceof Error ? err.message : 'Failed to scan receipt image';
       showToast(msg, 'info');
     } finally {
-      setIsScanning(false);
+      stopScanPreview();
     }
   };
 
   const handleOfflineScan = async (file: File) => {
-    setIsScanning(true);
-    setScanProgress(5);
-    setScanStatus('Reading receipt offline…');
-    setActiveView('studio');
-    setMobileTab('receipt');
+    startScanPreview(file, 'Reading receipt offline…', false);
 
     try {
       const scanned = await scanReceiptWithTesseract(file, (pct, status) => {
-        setScanProgress(pct);
+        setScanProgress((prev) => Math.max(prev, pct));
         setScanStatus(status);
       });
       setReceipt(scanned);
@@ -167,7 +209,7 @@ export function App() {
       const msg = err instanceof Error ? err.message : 'Offline scan failed';
       showToast(msg, 'info');
     } finally {
-      setIsScanning(false);
+      stopScanPreview();
     }
   };
 
@@ -435,6 +477,7 @@ export function App() {
                   isScanning={isScanning}
                   scanProgress={scanProgress}
                   scanStatus={scanStatus}
+                  previewImageUrl={pendingPreviewUrl}
                 />
               </div>
 

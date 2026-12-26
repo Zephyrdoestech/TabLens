@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GET,
   POST,
+  reconcileReceiptPayload,
   resetCachedGeminiModel,
   resetRateLimitBuckets,
 } from './scan-receipt';
@@ -417,5 +418,87 @@ describe('api/scan-receipt', () => {
       })
     );
     expect(blocked.status).toBe(429);
+  });
+
+  it('reconcileReceiptPayload zeros double-counted VAT and converts box_2d to bbox', () => {
+    const reconciled = reconcileReceiptPayload({
+      merchantName: 'Self-Service Supermarket',
+      total: 895,
+      tax: 95.89,
+      tip: 0,
+      discount: 0,
+      items: [
+        { name: 'Hotcake Mix', quantity: 2, unitPrice: 35, totalPrice: 70, box_2d: [182, 210, 240, 780] },
+        { name: 'Rest', quantity: 1, unitPrice: 825, totalPrice: 825 },
+      ],
+    }) as {
+      tax: number;
+      taxIncluded: boolean;
+      items: Array<{ bbox?: { x: number; y: number; width: number; height: number } }>;
+    };
+
+    expect(reconciled.tax).toBe(0);
+    expect(reconciled.taxIncluded).toBe(true);
+    expect(reconciled.items[0].bbox).toEqual({
+      x: 0.21,
+      y: 0.182,
+      width: 0.57,
+      height: 0.058,
+    });
+  });
+
+  it('sends responseSchema and retries without advanced config on HTTP 400', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+
+    let attempt = 0;
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new Response(JSON.stringify({ error: { code: 400 } }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      merchantName: 'Test Store',
+                      total: 100,
+                      tax: 0,
+                      items: [{ name: 'Coffee', quantity: 1, unitPrice: 100, totalPrice: 100 }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await POST(
+      new Request('https://example.com/api/scan-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-real-ip': '10.10.10.10' },
+        body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1].body)) as {
+      generationConfig?: { responseSchema?: unknown; thinkingConfig?: unknown };
+    };
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1][1].body)) as {
+      generationConfig?: { responseSchema?: unknown; thinkingConfig?: unknown };
+    };
+    expect(firstBody.generationConfig?.responseSchema).toBeDefined();
+    expect(firstBody.generationConfig?.thinkingConfig).toBeDefined();
+    expect(secondBody.generationConfig?.responseSchema).toBeUndefined();
+    expect(secondBody.generationConfig?.thinkingConfig).toBeUndefined();
   });
 });

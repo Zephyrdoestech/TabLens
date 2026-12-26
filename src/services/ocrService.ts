@@ -19,6 +19,55 @@ export interface ParsedReceiptResult {
   taxCents: number;
   tipCents: number;
   discountCents: number;
+  printedTotalCents?: number;
+  taxIncluded?: boolean;
+}
+
+/**
+ * Prevents double-counting VAT on VAT-inclusive receipts where item prices already
+ * sum to the printed grand total.
+ */
+export function reconcileTaxAgainstPrintedTotal(params: {
+  itemsSubtotalCents: number;
+  taxCents: number;
+  tipCents: number;
+  discountCents: number;
+  printedTotalCents?: number;
+  taxIncluded?: boolean;
+}): { taxCents: number; taxIncluded: boolean } {
+  const {
+    itemsSubtotalCents,
+    taxCents,
+    tipCents,
+    discountCents,
+    printedTotalCents = 0,
+    taxIncluded = false,
+  } = params;
+
+  if (taxCents > 0) {
+    if (printedTotalCents > 0) {
+      const errWithoutTax = Math.abs(
+        itemsSubtotalCents + tipCents - discountCents - printedTotalCents
+      );
+      const errWithTax = Math.abs(
+        itemsSubtotalCents + taxCents + tipCents - discountCents - printedTotalCents
+      );
+      const tolerance = Math.max(5, Math.round(printedTotalCents * 0.005));
+      if (
+        (errWithoutTax <= tolerance && errWithoutTax < errWithTax) ||
+        (taxIncluded && errWithoutTax <= errWithTax)
+      ) {
+        return { taxCents: 0, taxIncluded: true };
+      }
+    } else if (taxIncluded) {
+      return { taxCents: 0, taxIncluded: true };
+    }
+  }
+
+  return {
+    taxCents,
+    taxIncluded: Boolean(taxIncluded && taxCents === 0),
+  };
 }
 
 export const MAX_RECEIPT_FILE_BYTES = 25 * 1024 * 1024; // 25 MB for modern phone camera photos
@@ -210,7 +259,7 @@ export function categorizeItemName(name: string): ItemCategory {
 const NOISE_LINE_PATTERNS = [
   /\bsub[\s-]*total\b/i,
   /\btotal(\s+sales|\s+amount(\s+due)?)?\b/i,
-  /\bvatable\s+sales\b/i,
+  /\bvatable(?:\s+sales)?\b/i,
   /\bvat[\s-]*exempt\b/i,
   /\bzero[\s-]*rated\b/i,
   /\bamount[\s-]*net[\s-]*of[\s-]*vat\b/i,
@@ -296,11 +345,17 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
   let taxCents = 0;
   let tipCents = 0;
   let discountCents = 0;
+  let printedTotalCents = 0;
+  let hasVatInclusiveClue = false;
   const items: ReceiptItem[] = [];
 
   lines.forEach((rawLine, index) => {
     const text = rawLine.text.trim();
     if (!text) return;
+
+    if (/\bvatable\b|\bvat[\s-]*inclusive\b|\bvat\s+amount\b/i.test(text)) {
+      hasVatInclusiveClue = true;
+    }
 
     // Match decimal prices, currency-prefixed whole numbers (₱120, PHP 250, P120),
     // or tabular trailing integers separated by 2+ spaces.
@@ -325,6 +380,14 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
     if (parsedCents === null || parsedCents === 0) return;
 
     const labelPart = text.slice(0, priceMatch.index).replace(/[.·_-]{2,}/g, ' ').trim();
+
+    if (
+      /^(?:grand\s*)?total(?:\s+amount(?:\s+due)?)?$/i.test(labelPart) &&
+      !/sub[\s-]*total|tender|item/i.test(labelPart)
+    ) {
+      printedTotalCents = parsedCents;
+      return;
+    }
 
     if (NOISE_LINE_PATTERNS.some((re) => re.test(labelPart))) {
       return;
@@ -377,13 +440,25 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
     });
   });
 
+  const itemsSubtotalCents = items.reduce((sum, item) => sum + item.totalPriceCents, 0);
+  const reconciled = reconcileTaxAgainstPrintedTotal({
+    itemsSubtotalCents,
+    taxCents,
+    tipCents,
+    discountCents,
+    printedTotalCents,
+    taxIncluded: hasVatInclusiveClue,
+  });
+
   return {
     merchantName,
     date,
     items,
-    taxCents,
+    taxCents: reconciled.taxCents,
     tipCents,
     discountCents,
+    printedTotalCents: printedTotalCents > 0 ? printedTotalCents : undefined,
+    taxIncluded: reconciled.taxIncluded,
   };
 }
 
@@ -581,6 +656,8 @@ export async function scanReceiptWithTesseract(
       taxCents: parsed.taxCents,
       tipCents: parsed.tipCents,
       discountCents: parsed.discountCents,
+      printedTotalCents: parsed.printedTotalCents,
+      taxIncluded: parsed.taxIncluded,
       ocrSource: 'scan',
       rawOcrText: dataAny.text,
     };
@@ -616,6 +693,20 @@ function clampBbox(raw: unknown): BoundingBox | undefined {
   };
 }
 
+function parseBox2d(raw: unknown): BoundingBox | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+  const nums = raw.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN));
+  if (nums.some(Number.isNaN)) return undefined;
+  const [ymin, xmin, ymax, xmax] = nums.map((n) => Math.max(0, Math.min(1000, n)));
+  if (xmax <= xmin || ymax <= ymin) return undefined;
+  return {
+    x: Number((xmin / 1000).toFixed(4)),
+    y: Number((ymin / 1000).toFixed(4)),
+    width: Number(Math.max(0.01, (xmax - xmin) / 1000).toFixed(4)),
+    height: Number(Math.max(0.01, (ymax - ymin) / 1000).toFixed(4)),
+  };
+}
+
 function clampCents(dollars: unknown): number {
   if (typeof dollars !== 'number' || !Number.isFinite(dollars) || dollars < 0) {
     return 0;
@@ -632,6 +723,8 @@ export function validateVisionPayload(raw: unknown): {
   taxCents: number;
   tipCents: number;
   discountCents: number;
+  printedTotalCents?: number;
+  taxIncluded: boolean;
   items: ReceiptItem[];
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -676,17 +769,32 @@ export function validateVisionPayload(raw: unknown): {
         totalPriceCents: totalCents,
         category: normalizeCategory(item.category || name),
         confidence,
-        bbox: clampBbox(item.bbox),
+        bbox: clampBbox(item.bbox) ?? parseBox2d(item.box_2d),
         assignedFriendIds: [],
       };
     });
 
+  const itemsSubtotalCents = items.reduce((sum, item) => sum + item.totalPriceCents, 0);
+  const printedTotalCents = clampCents(obj.total);
+  const tipCents = clampCents(obj.tip);
+  const discountCents = clampCents(obj.discount);
+  const reconciled = reconcileTaxAgainstPrintedTotal({
+    itemsSubtotalCents,
+    taxCents: clampCents(obj.tax),
+    tipCents,
+    discountCents,
+    printedTotalCents,
+    taxIncluded: obj.taxIncluded === true,
+  });
+
   return {
     merchantName,
     date,
-    taxCents: clampCents(obj.tax),
-    tipCents: clampCents(obj.tip),
-    discountCents: clampCents(obj.discount),
+    taxCents: reconciled.taxCents,
+    tipCents,
+    discountCents,
+    printedTotalCents: printedTotalCents > 0 ? printedTotalCents : undefined,
+    taxIncluded: reconciled.taxIncluded,
     items,
   };
 }
@@ -698,7 +806,7 @@ function compressImageForProxy(img: HTMLImageElement): {
 } {
   const natW = img.naturalWidth || img.width || 800;
   const natH = img.naturalHeight || img.height || 1200;
-  const maxDim = 1024;
+  const maxDim = 960;
   const ratio = natW > maxDim || natH > maxDim ? Math.min(maxDim / natW, maxDim / natH) : 1;
 
   const canvas = document.createElement('canvas');
@@ -713,7 +821,7 @@ function compressImageForProxy(img: HTMLImageElement): {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', 0.8),
+    dataUrl: canvas.toDataURL('image/jpeg', 0.76),
     width: canvas.width,
     height: canvas.height,
   };
@@ -804,6 +912,8 @@ export async function scanReceipt(
       taxCents: validated.taxCents,
       tipCents: validated.tipCents,
       discountCents: validated.discountCents,
+      printedTotalCents: validated.printedTotalCents,
+      taxIncluded: validated.taxIncluded,
       ocrSource: 'scan',
     };
   } catch (err) {

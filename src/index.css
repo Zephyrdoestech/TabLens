@@ -43,6 +43,22 @@
   }
 }
 
+@keyframes scan-sweep {
+  0% {
+    top: 6%;
+  }
+  50% {
+    top: 90%;
+  }
+  100% {
+    top: 6%;
+  }
+}
+
+.animate-scan-sweep {
+  animation: scan-sweep 2.1s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

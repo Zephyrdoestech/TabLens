@@ -2,7 +2,9 @@ const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwri
 {
   "merchantName": "string",
   "date": "YYYY-MM-DD",
+  "total": 0.00,
   "tax": 0.00,
+  "taxIncluded": false,
   "tip": 0.00,
   "discount": 0.00,
   "items": [
@@ -13,11 +15,45 @@ const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwri
       "totalPrice": 0.00,
       "category": "Food" | "Drinks" | "Groceries" | "Other",
       "confidence": 0.95,
-      "bbox": { "x": 0.1, "y": 0.3, "width": 0.8, "height": 0.05 }
+      "box_2d": [300, 100, 350, 900]
     }
   ]
 }
-For bbox, estimate normalized 0..1 coordinates on the image for each item row. Return ONLY valid JSON without markdown fences.`;
+Rules:
+- "total" is the final Grand Total / Total Amount Due printed on the receipt.
+- CRITICAL VAT rule: Philippine BIR receipts almost always include 12% VAT inside item prices (e.g. "70.00V" with "Vatable Sales" + "VAT Amount" printed below Total for tax reporting). If sum(items.totalPrice) + tip - discount already equals the printed "total", set "tax" to 0 and "taxIncluded" to true. Only set "tax" > 0 when tax is added on top of item prices.
+- "box_2d" is [ymin, xmin, ymax, xmax] as integers on a 0..1000 scale tightly framing each item's row on the image.
+Return ONLY valid JSON without markdown fences.`;
+
+const GEMINI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    merchantName: { type: 'STRING' },
+    date: { type: 'STRING' },
+    total: { type: 'NUMBER' },
+    tax: { type: 'NUMBER' },
+    taxIncluded: { type: 'BOOLEAN' },
+    tip: { type: 'NUMBER' },
+    discount: { type: 'NUMBER' },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          quantity: { type: 'INTEGER' },
+          unitPrice: { type: 'NUMBER' },
+          totalPrice: { type: 'NUMBER' },
+          category: { type: 'STRING', enum: ['Food', 'Drinks', 'Groceries', 'Other'] },
+          confidence: { type: 'NUMBER' },
+          box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } },
+        },
+        required: ['name', 'quantity', 'unitPrice', 'totalPrice', 'category'],
+      },
+    },
+  },
+  required: ['merchantName', 'items'],
+};
 
 const MAX_IMAGE_DATA_URL_LENGTH = 8_000_000;
 const MAX_CONTENT_LENGTH_BYTES = 9_000_000;
@@ -25,7 +61,7 @@ const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
 const RATE_LIMIT_PRUNE_THRESHOLD = 500;
 const TOTAL_SCAN_TIMEOUT_MS = 45_000;
-const PER_MODEL_TIMEOUT_MS = 12_000;
+const PER_MODEL_TIMEOUT_MS = 14_000;
 
 const EXCLUDED_MODEL_TOKENS = [
   'embedding',
@@ -44,6 +80,79 @@ const EXCLUDED_MODEL_TOKENS = [
 
 const rateLimitBuckets = new Map<string, number[]>();
 let cachedWorkingGeminiModel: string | null = null;
+
+function toCents(val: unknown): number {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0
+    ? Math.round(val * 100)
+    : 0;
+}
+
+function box2dToBbox(raw: unknown): { x: number; y: number; width: number; height: number } | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+  const nums = raw.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN));
+  if (nums.some(Number.isNaN)) return undefined;
+  const [ymin, xmin, ymax, xmax] = nums.map((n) => Math.max(0, Math.min(1000, n)));
+  if (xmax <= xmin || ymax <= ymin) return undefined;
+  return {
+    x: Number((xmin / 1000).toFixed(4)),
+    y: Number((ymin / 1000).toFixed(4)),
+    width: Number(Math.max(0.01, (xmax - xmin) / 1000).toFixed(4)),
+    height: Number(Math.max(0.01, (ymax - ymin) / 1000).toFixed(4)),
+  };
+}
+
+/**
+ * Normalizes Gemini `box_2d` coordinates into `bbox` and prevents double-counting
+ * VAT on VAT-inclusive receipts where item prices already sum to the printed total.
+ */
+export function reconcileReceiptPayload(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = { ...(raw as Record<string, unknown>) };
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+
+  let itemsSumCents = 0;
+  const normalizedItems = rawItems.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const item = { ...(entry as Record<string, unknown>) };
+    const lineCents = toCents(item.totalPrice ?? item.unitPrice);
+    itemsSumCents += lineCents;
+    if (!item.bbox && item.box_2d !== undefined) {
+      const converted = box2dToBbox(item.box_2d);
+      if (converted) {
+        item.bbox = converted;
+      }
+    }
+    return item;
+  });
+
+  obj.items = normalizedItems;
+
+  const totalCents = toCents(obj.total);
+  const taxCents = toCents(obj.tax);
+  const tipCents = toCents(obj.tip);
+  const discountCents = toCents(obj.discount);
+
+  if (taxCents > 0) {
+    if (totalCents > 0) {
+      const errWithoutTax = Math.abs(itemsSumCents + tipCents - discountCents - totalCents);
+      const errWithTax = Math.abs(itemsSumCents + taxCents + tipCents - discountCents - totalCents);
+      const tolerance = Math.max(5, Math.round(totalCents * 0.005));
+      if (
+        (errWithoutTax <= tolerance && errWithoutTax < errWithTax) ||
+        (obj.taxIncluded === true && errWithoutTax <= errWithTax)
+      ) {
+        obj.tax = 0;
+        obj.taxIncluded = true;
+      }
+    } else if (obj.taxIncluded === true) {
+      obj.tax = 0;
+    }
+  }
+
+  return obj;
+}
 
 export function resetRateLimitBuckets(): void {
   rateLimitBuckets.clear();
@@ -237,7 +346,7 @@ async function callGeminiModel(
   base64Data: string,
   parentSignal: AbortSignal
 ): Promise<Response> {
-  const sendRequest = async (includeThinkingConfig: boolean): Promise<Response> => {
+  const sendRequest = async (includeAdvancedConfig: boolean): Promise<Response> => {
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
     parentSignal.addEventListener('abort', onParentAbort, { once: true });
@@ -246,11 +355,12 @@ async function callGeminiModel(
     try {
       const generationConfig: Record<string, unknown> = {
         temperature: 0.1,
-        maxOutputTokens: 1536,
+        maxOutputTokens: 2048,
         responseMimeType: 'application/json',
       };
 
-      if (includeThinkingConfig) {
+      if (includeAdvancedConfig) {
+        generationConfig.responseSchema = GEMINI_RESPONSE_SCHEMA;
         if (/^gemini-3/i.test(model)) {
           generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
         } else if (/^gemini-2\.5/i.test(model)) {
@@ -288,9 +398,8 @@ async function callGeminiModel(
     }
   };
 
-  const supportsThinkingConfig = /^gemini-(2\.5|3)/i.test(model);
-  const res = await sendRequest(supportsThinkingConfig);
-  if (supportsThinkingConfig && res.status === 400 && !parentSignal.aborted) {
+  const res = await sendRequest(true);
+  if (res.status === 400 && !parentSignal.aborted) {
     return sendRequest(false);
   }
   return res;
@@ -543,7 +652,7 @@ export async function POST(request: Request): Promise<Response> {
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
-    const payload = JSON.parse(cleaned);
+    const payload = reconcileReceiptPayload(JSON.parse(cleaned));
 
     return jsonResponse({ payload }, 200, secHeaders);
   } catch (err) {

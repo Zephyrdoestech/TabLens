@@ -59,6 +59,8 @@ export interface ReceiptData {
   taxCents: number;
   tipCents: number;
   discountCents: number;
+  printedTotalCents?: number;
+  taxIncluded?: boolean;
   ocrSource: OcrSource;
   presetId?: string;
   rawOcrText?: string;
