@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -48,6 +48,26 @@ export function SettlementAndCharts({
   const [copied, setCopied] = useState(false);
   const [hoveredCategory, setHoveredCategory] = useState<ExpenseCategory | null>(null);
   const [drawerFriendId, setDrawerFriendId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!drawerFriendId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerFriendId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerFriendId]);
 
   const payer = friends.find((f) => f.id === paidByFriendId) ?? friends[0];
   const payerBreakdown = payer ? split.friendBreakdowns[payer.id] : undefined;
@@ -79,7 +99,13 @@ export function SettlementAndCharts({
     }
     setCopied(true);
     onCopySuccess?.('Copied settlement summary for group chat');
-    window.setTimeout(() => setCopied(false), 2000);
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copiedTimerRef.current = null;
+    }, 2000);
   };
 
   // SVG Donut geometry

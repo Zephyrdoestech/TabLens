@@ -427,14 +427,12 @@ export async function POST(request: Request): Promise<Response> {
             base64Data,
             controller.signal
           );
-          if (res.ok) {
-            cachedWorkingGeminiModel = model;
-            activeRes = res;
-            lastTimedOut = false;
-            return true;
-          }
           activeRes = res;
           lastTimedOut = false;
+          if (res.ok) {
+            cachedWorkingGeminiModel = model;
+            return true;
+          }
           return !shouldCascade(res.status);
         } catch (err) {
           if (controller.signal.aborted) {
@@ -450,11 +448,12 @@ export async function POST(request: Request): Promise<Response> {
         if (await tryModel(model)) break;
       }
 
-      if (!activeRes || !activeRes.ok) {
+      const firstAttemptRes = activeRes as Response | null;
+      if (!firstAttemptRes || !firstAttemptRes.ok) {
         if (
-          !activeRes ||
+          !firstAttemptRes ||
           lastTimedOut ||
-          shouldCascade((activeRes as Response).status)
+          shouldCascade(firstAttemptRes.status)
         ) {
           const discovered = await discoverGeminiModels(geminiKey, controller.signal);
           const triedSet = new Set(initialCandidates);
@@ -468,8 +467,9 @@ export async function POST(request: Request): Promise<Response> {
         }
       }
 
-      if (!activeRes || !(activeRes as Response).ok) {
-        if (lastTimedOut && !activeRes) {
+      const finalRes = activeRes as Response | null;
+      if (!finalRes || !finalRes.ok) {
+        if (lastTimedOut && !finalRes) {
           return jsonResponse(
             {
               error: `Receipt scan timed out on ${lastModel}. Try again or use Offline Scan.`,
@@ -478,7 +478,7 @@ export async function POST(request: Request): Promise<Response> {
             secHeaders
           );
         }
-        const statusCode = (activeRes as Response | null)?.status ?? 404;
+        const statusCode = finalRes?.status ?? 404;
         return jsonResponse(
           {
             error: `Receipt scanner upstream error (HTTP ${statusCode} on ${lastModel}).`,
@@ -488,7 +488,7 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
 
-      const data = (await (activeRes as Response).json()) as {
+      const data = (await finalRes.json()) as {
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;

@@ -491,8 +491,6 @@ export async function scanReceiptWithTesseract(
   onProgress?.(5, 'Loading receipt image…');
   const imageDataUrl = await readFileAsDataUrl(file);
   const img = await loadImageElement(imageDataUrl);
-  const imageWidth = img.naturalWidth || img.width || 800;
-  const imageHeight = img.naturalHeight || img.height || 1200;
 
   onProgress?.(15, 'Enhancing image contrast & resolution…');
   const preprocessed = preprocessImageForOcr(img);
@@ -569,15 +567,16 @@ export async function scanReceiptWithTesseract(
     }
 
     const parsed = parseReceiptLines(rawLines);
+    const displayImage = compressImageForProxy(img);
     onProgress?.(100, 'Complete');
 
     return {
       id: `receipt-${Date.now()}`,
       merchantName: parsed.merchantName,
       date: parsed.date,
-      imageDataUrl,
-      imageWidth,
-      imageHeight,
+      imageDataUrl: displayImage.dataUrl,
+      imageWidth: displayImage.width,
+      imageHeight: displayImage.height,
       items: parsed.items,
       taxCents: parsed.taxCents,
       tipCents: parsed.tipCents,
@@ -692,7 +691,11 @@ export function validateVisionPayload(raw: unknown): {
   };
 }
 
-function compressImageForProxy(img: HTMLImageElement): string {
+function compressImageForProxy(img: HTMLImageElement): {
+  dataUrl: string;
+  width: number;
+  height: number;
+} {
   const natW = img.naturalWidth || img.width || 800;
   const natH = img.naturalHeight || img.height || 1200;
   const maxDim = 1024;
@@ -702,12 +705,18 @@ function compressImageForProxy(img: HTMLImageElement): string {
   canvas.width = Math.max(1, Math.round(natW * ratio));
   canvas.height = Math.max(1, Math.round(natH * ratio));
   const ctx = canvas.getContext('2d');
-  if (!ctx) return img.src;
+  if (!ctx) {
+    return { dataUrl: img.src, width: natW, height: natH };
+  }
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.8);
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.8),
+    width: canvas.width,
+    height: canvas.height,
+  };
 }
 
 const SCAN_TIMEOUT_MS = 48_000;
@@ -727,17 +736,15 @@ export async function scanReceipt(
   }
 
   onProgress?.(15, 'Preparing receipt…');
-  const imageDataUrl = await readFileAsDataUrl(file);
-  const img = await loadImageElement(imageDataUrl);
-  const imageWidth = img.naturalWidth || img.width || 800;
-  const imageHeight = img.naturalHeight || img.height || 1200;
+  const rawImageDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(rawImageDataUrl);
+  const compressed = compressImageForProxy(img);
 
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
 
   try {
     onProgress?.(45, 'Reading receipt…');
-    const compressed = compressImageForProxy(img);
     const endpoint =
       (import.meta.env?.VITE_SCAN_API_URL as string | undefined)?.trim() ||
       '/api/scan-receipt';
@@ -746,7 +753,7 @@ export async function scanReceipt(
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageDataUrl: compressed }),
+      body: JSON.stringify({ imageDataUrl: compressed.dataUrl }),
     });
 
     if (res.status === 404 || res.status === 405) {
@@ -769,9 +776,9 @@ export async function scanReceipt(
         id: `receipt-${Date.now()}`,
         merchantName: 'Scanned Receipt',
         date: new Date().toISOString().slice(0, 10),
-        imageDataUrl,
-        imageWidth,
-        imageHeight,
+        imageDataUrl: compressed.dataUrl,
+        imageWidth: compressed.width,
+        imageHeight: compressed.height,
         items: [],
         taxCents: 0,
         tipCents: 0,
@@ -790,9 +797,9 @@ export async function scanReceipt(
       id: `receipt-${Date.now()}`,
       merchantName: validated.merchantName,
       date: validated.date,
-      imageDataUrl,
-      imageWidth,
-      imageHeight,
+      imageDataUrl: compressed.dataUrl,
+      imageWidth: compressed.width,
+      imageHeight: compressed.height,
       items: validated.items,
       taxCents: validated.taxCents,
       tipCents: validated.tipCents,
@@ -814,9 +821,9 @@ export async function scanReceipt(
       id: `receipt-${Date.now()}`,
       merchantName: 'Scanned Receipt',
       date: new Date().toISOString().slice(0, 10),
-      imageDataUrl,
-      imageWidth,
-      imageHeight,
+      imageDataUrl: compressed.dataUrl,
+      imageWidth: compressed.width,
+      imageHeight: compressed.height,
       items: [],
       taxCents: 0,
       tipCents: 0,

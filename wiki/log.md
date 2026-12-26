@@ -17,3 +17,8 @@
 - Removed `SettingsModal.tsx`, `demoReceipts.ts`, and all AI/BYOK UI chrome, icons, and `localStorage` key storage.
 - Hardened `api/scan-receipt.ts` (strict origin check `403`, `415` Content-Type guard, `413` Content-Length guard, bounded rate-limit pruning, zero provider leakage) and added HTTP security headers in `vercel.json`.
 - Code-split `tesseract.js` via dynamic `import()` and fixed toast timer + JSON import error handling (32/32 Vitest tests passing).
+
+## [2026-12-26] audit | Deep Security, Performance & Reliability Audit
+- Compressed stored `receipt.imageDataUrl` in `ocrService.ts` (`<= 1024px` JPEG) to prevent `localStorage` quota overflow and cut mobile RAM usage.
+- Hardened `storageService.ts` (`SAFE_IMAGE_DATA_URL_RE` check on imported backups), added HSTS in `vercel.json`, and enabled TypeScript checking on `api/` via `tsconfig.json` + `api/env.d.ts`.
+- Fixed `ReceiptViewer.tsx` drag-and-drop for HEIC/empty-MIME photos + memoized `friendMap`, added `Escape` key closing in `SettlementAndCharts.tsx`, and added timer cleanup on unmount.

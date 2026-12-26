@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import {
   AVAILABLE_COLOR_KEYS,
@@ -63,6 +63,14 @@ export function App() {
   const triggerCameraCapture = () => {
     cameraInputRef.current?.click();
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
     if (toastTimerRef.current !== null) {

@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { useMemo, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -46,14 +46,17 @@ export function ReceiptViewer({
   const [showBoxes, setShowBoxes] = useState(true);
   const [isDragOver, setIsDragOver] = useState(false);
 
-  const friendMap = new Map(friends.map((f) => [f.id, f]));
+  const friendMap = useMemo(
+    () => new Map(friends.map((f) => [f.id, f])),
+    [friends]
+  );
   const itemsWithBbox = receipt.items.filter((i) => i.bbox);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && /^image\/(jpeg|png|webp)$/i.test(file.type)) {
+    if (file) {
       onUploadFile(file);
     }
   };
@@ -151,7 +154,7 @@ export function ReceiptViewer({
             <p className="mt-2 text-sm font-semibold text-emerald-900">
               Drop receipt image to scan
             </p>
-            <p className="text-xs text-emerald-700">JPG, PNG, or WebP</p>
+            <p className="text-xs text-emerald-700">JPG, PNG, WebP, or HEIC</p>
           </div>
         )}
 

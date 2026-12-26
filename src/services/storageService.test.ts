@@ -46,4 +46,34 @@ describe('storageService', () => {
   it('throws on invalid backup JSON', () => {
     expect(() => importHistoryJson('{"invalid":true}')).toThrow();
   });
+
+  it('rejects imported records with unsafe or external imageDataUrl schemes', () => {
+    const samples = loadSampleHistory();
+    clearAllHistory();
+
+    const malicious = {
+      app: 'TabLens',
+      version: 1,
+      records: [
+        {
+          ...samples[0],
+          id: 'bad-js',
+          receipt: { ...samples[0].receipt, imageDataUrl: 'javascript:alert(1)' },
+        },
+        {
+          ...samples[1],
+          id: 'bad-ext',
+          receipt: {
+            ...samples[1].receipt,
+            imageDataUrl: 'https://evil.example/tracker.png',
+          },
+        },
+        samples[2],
+      ],
+    };
+
+    const imported = importHistoryJson(JSON.stringify(malicious));
+    expect(imported).toHaveLength(1);
+    expect(imported[0].id).toBe(samples[2].id);
+  });
 });

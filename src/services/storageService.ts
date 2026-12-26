@@ -3,16 +3,42 @@ import { createSeedHistoryRecords } from '../data/demoPresets';
 
 const HISTORY_KEY = 'tablens_receipt_history_v1';
 
+const SAFE_IMAGE_DATA_URL_RE =
+  /^data:image\/(jpeg|jpg|png|webp|svg\+xml);(base64,|charset=utf-8,)/i;
+
 function isValidHistoryRecord(val: unknown): val is SavedReceiptRecord {
   if (!val || typeof val !== 'object') return false;
   const rec = val as Record<string, unknown>;
-  return (
-    typeof rec.id === 'string' &&
-    typeof rec.savedAt === 'string' &&
-    typeof rec.grandTotalCents === 'number' &&
-    Boolean(rec.receipt && typeof rec.receipt === 'object') &&
-    Array.isArray(rec.friends)
-  );
+  if (
+    typeof rec.id !== 'string' ||
+    typeof rec.savedAt !== 'string' ||
+    typeof rec.grandTotalCents !== 'number' ||
+    !Number.isFinite(rec.grandTotalCents) ||
+    !rec.receipt ||
+    typeof rec.receipt !== 'object' ||
+    !Array.isArray(rec.friends)
+  ) {
+    return false;
+  }
+
+  const receipt = rec.receipt as Record<string, unknown>;
+  if (
+    typeof receipt.merchantName !== 'string' ||
+    typeof receipt.date !== 'string' ||
+    !Array.isArray(receipt.items)
+  ) {
+    return false;
+  }
+
+  const imgUrl = receipt.imageDataUrl;
+  if (
+    typeof imgUrl !== 'string' ||
+    (imgUrl !== '' && !SAFE_IMAGE_DATA_URL_RE.test(imgUrl))
+  ) {
+    return false;
+  }
+
+  return true;
 }
 
 /**
