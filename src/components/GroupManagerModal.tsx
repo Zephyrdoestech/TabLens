@@ -6,9 +6,10 @@ import {
   HardDrive,
   KeyRound,
   Link2,
+  Loader2,
   Lock,
-  Plus,
   RotateCcw,
+  ShieldCheck,
   UserPlus,
   Users,
   X,
@@ -29,8 +30,13 @@ interface GroupManagerModalProps {
   isGuestMode: boolean;
   savedGroups: FriendGroup[];
   cloudEnabled: boolean;
-  onSelectGroupCode: (code: string) => void;
-  onCreateGroup: (name: string, code: string, members: Friend[]) => void;
+  onSelectGroupCode: (code: string) => Promise<string | null>;
+  onCreateGroupAsOwner: (params: {
+    name: string;
+    code: string;
+    members: Friend[];
+    adminKey: string;
+  }) => Promise<string | null>;
   onAddMember: (name: string) => void;
   onRemoveMember: (friendId: string) => void;
   onRestoreBackGaters: () => void;
@@ -46,7 +52,7 @@ export function GroupManagerModal({
   savedGroups,
   cloudEnabled,
   onSelectGroupCode,
-  onCreateGroup,
+  onCreateGroupAsOwner,
   onAddMember,
   onRemoveMember,
   onRestoreBackGaters,
@@ -55,10 +61,15 @@ export function GroupManagerModal({
 }: GroupManagerModalProps) {
   const [newMember, setNewMember] = useState('');
   const [joinCode, setJoinCode] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
+
   const [showCreate, setShowCreate] = useState(false);
+  const [adminKey, setAdminKey] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupMembers, setNewGroupMembers] = useState('');
   const [newGroupCode, setNewGroupCode] = useState(() => generateGroupCode('CREW'));
+  const [isCreating, setIsCreating] = useState(false);
+
   const [formError, setFormError] = useState('');
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
@@ -83,7 +94,7 @@ export function GroupManagerModal({
     setNewMember('');
   };
 
-  const handleJoinCode = (e: FormEvent) => {
+  const handleJoinCode = async (e: FormEvent) => {
     e.preventDefault();
     const norm = normalizeGroupCode(joinCode);
     if (!isValidGroupCode(norm)) {
@@ -91,12 +102,21 @@ export function GroupManagerModal({
       return;
     }
     setFormError('');
-    setJoinCode('');
-    onSelectGroupCode(norm);
-    onClose();
+    setIsJoining(true);
+    try {
+      const err = await onSelectGroupCode(norm);
+      if (err) {
+        setFormError(err);
+      } else {
+        setJoinCode('');
+        onClose();
+      }
+    } finally {
+      setIsJoining(false);
+    }
   };
 
-  const handleCreateSubmit = (e: FormEvent) => {
+  const handleCreateSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const name = newGroupName.trim();
     const code = normalizeGroupCode(newGroupCode);
@@ -104,6 +124,10 @@ export function GroupManagerModal({
       .split(/[,\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    if (!adminKey.trim()) {
+      setFormError('Owner Admin Key is required.');
+      return;
+    }
     if (name.length < 2) {
       setFormError('Enter a group name.');
       return;
@@ -116,12 +140,28 @@ export function GroupManagerModal({
       setFormError('Add at least 1 permanent member.');
       return;
     }
+
     setFormError('');
-    onCreateGroup(name, code, buildFriendsFromNames(names));
-    setNewGroupName('');
-    setNewGroupMembers('');
-    setShowCreate(false);
-    onClose();
+    setIsCreating(true);
+    try {
+      const err = await onCreateGroupAsOwner({
+        name,
+        code,
+        members: buildFriendsFromNames(names),
+        adminKey,
+      });
+      setAdminKey('');
+      if (err) {
+        setFormError(err);
+      } else {
+        setNewGroupName('');
+        setNewGroupMembers('');
+        setShowCreate(false);
+        onClose();
+      }
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   return (
@@ -218,7 +258,7 @@ export function GroupManagerModal({
               <button
                 type="button"
                 onClick={() => {
-                  const inviteUrl = `${window.location.origin}/?code=${encodeURIComponent(
+                  const inviteUrl = `${window.location.origin}/#code=${encodeURIComponent(
                     activeGroup.code
                   )}`;
                   void copyText(
@@ -326,11 +366,12 @@ export function GroupManagerModal({
               onClick={() => {
                 setShowCreate((v) => !v);
                 setFormError('');
+                setAdminKey('');
               }}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:underline"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{showCreate ? 'Cancel' : 'New Group'}</span>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>{showCreate ? 'Cancel' : 'Owner: Create Group'}</span>
             </button>
           </div>
 
@@ -342,8 +383,8 @@ export function GroupManagerModal({
                   <button
                     key={grp.code}
                     type="button"
-                    onClick={() => {
-                      onSelectGroupCode(grp.code);
+                    onClick={async () => {
+                      await onSelectGroupCode(grp.code);
                       onClose();
                     }}
                     className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors ${
@@ -395,18 +436,28 @@ export function GroupManagerModal({
             </div>
             <button
               type="submit"
-              className="btn-tactile rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              disabled={isJoining}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
-              Open
+              {isJoining && <Loader2 className="h-3 w-3 animate-spin" />}
+              <span>Open</span>
             </button>
           </form>
 
-          {/* Inline Create Group */}
+          {/* Owner-Only Create Group */}
           {showCreate && (
             <form
               onSubmit={handleCreateSubmit}
-              className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3"
+              className="mt-3 space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3"
             >
+              <input
+                type="password"
+                autoComplete="off"
+                value={adminKey}
+                onChange={(e) => setAdminKey(e.target.value)}
+                placeholder="Owner Admin Key"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-base text-slate-900 focus:border-emerald-500 focus:outline-none sm:text-xs"
+              />
               <input
                 type="text"
                 value={newGroupName}
@@ -432,9 +483,11 @@ export function GroupManagerModal({
               />
               <button
                 type="submit"
-                className="btn-tactile w-full rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                disabled={isCreating}
+                className="btn-tactile flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
               >
-                Create &amp; Switch Group
+                {isCreating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Create &amp; Switch Group</span>
               </button>
             </form>
           )}

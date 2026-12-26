@@ -2,9 +2,10 @@ import { useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   KeyRound,
-  PlusCircle,
+  Loader2,
   Receipt,
   RefreshCw,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import type { Friend } from '../types/receipt';
@@ -16,26 +17,34 @@ import {
 } from '../services/groupService';
 
 interface GroupAccessGateProps {
-  onUnlockCode: (code: string) => void;
-  onCreateGroup: (name: string, code: string, members: Friend[]) => void;
+  onUnlockCode: (code: string) => Promise<string | null>;
+  onCreateGroupAsOwner: (params: {
+    name: string;
+    code: string;
+    members: Friend[];
+    adminKey: string;
+  }) => Promise<string | null>;
   onEnterGuest: () => void;
 }
 
 export function GroupAccessGate({
   onUnlockCode,
-  onCreateGroup,
+  onCreateGroupAsOwner,
   onEnterGuest,
 }: GroupAccessGateProps) {
-  const [mode, setMode] = useState<'join' | 'create'>('join');
+  const [showOwnerCreate, setShowOwnerCreate] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [joinError, setJoinError] = useState('');
+  const [isUnlocking, setIsUnlocking] = useState(false);
 
+  const [adminKey, setAdminKey] = useState('');
   const [groupName, setGroupName] = useState('');
   const [memberNamesRaw, setMemberNamesRaw] = useState('');
   const [customCode, setCustomCode] = useState(() => generateGroupCode('SQUAD'));
   const [createError, setCreateError] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
 
-  const handleJoinSubmit = (e: FormEvent) => {
+  const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const normalized = normalizeGroupCode(codeInput);
     if (!isValidGroupCode(normalized)) {
@@ -43,10 +52,16 @@ export function GroupAccessGate({
       return;
     }
     setJoinError('');
-    onUnlockCode(normalized);
+    setIsUnlocking(true);
+    try {
+      const err = await onUnlockCode(normalized);
+      if (err) setJoinError(err);
+    } finally {
+      setIsUnlocking(false);
+    }
   };
 
-  const handleCreateSubmit = (e: FormEvent) => {
+  const handleCreateSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmedName = groupName.trim();
     if (trimmedName.length < 2) {
@@ -66,8 +81,25 @@ export function GroupAccessGate({
       setCreateError('Add at least 1 permanent member name.');
       return;
     }
+    if (!adminKey.trim()) {
+      setCreateError('Owner Admin Key is required.');
+      return;
+    }
+
     setCreateError('');
-    onCreateGroup(trimmedName, normalized, buildFriendsFromNames(names));
+    setIsCreating(true);
+    try {
+      const err = await onCreateGroupAsOwner({
+        name: trimmedName,
+        code: normalized,
+        members: buildFriendsFromNames(names),
+        adminKey,
+      });
+      setAdminKey('');
+      if (err) setCreateError(err);
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   return (
@@ -87,48 +119,15 @@ export function GroupAccessGate({
           </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('join');
-              setJoinError('');
-            }}
-            className={`btn-tactile flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold ${
-              mode === 'join'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Enter Group Code</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('create');
-              setCreateError('');
-            }}
-            className={`btn-tactile flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold ${
-              mode === 'create'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <PlusCircle className="h-3.5 w-3.5" />
-            <span>Create Group</span>
-          </button>
-        </div>
-
-        {mode === 'join' ? (
+        {!showOwnerCreate ? (
           <form onSubmit={handleJoinSubmit} className="mt-5 space-y-4">
             <div>
               <label
                 htmlFor="group-code-input"
-                className="block text-xs font-semibold text-slate-700"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
               >
-                Permanent Group Code
+                <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Permanent Group Code</span>
               </label>
               <input
                 id="group-code-input"
@@ -148,21 +147,65 @@ export function GroupAccessGate({
                 <p className="mt-1.5 text-xs font-medium text-rose-600">{joinError}</p>
               )}
               <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                Your group&apos;s permanent member list and saved receipt history stay
-                linked to this code.
+                Enter the permanent code shared with your group to access your member
+                roster and saved receipt history.
               </p>
             </div>
 
             <button
               type="submit"
-              className="btn-tactile flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-xs hover:bg-slate-800"
+              disabled={isUnlocking}
+              className="btn-tactile flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-xs hover:bg-slate-800 disabled:opacity-60"
             >
-              <span>Unlock Group</span>
-              <ArrowRight className="h-4 w-4 text-emerald-400" />
+              {isUnlocking ? (
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+              ) : (
+                <ArrowRight className="h-4 w-4 text-emerald-400" />
+              )}
+              <span>{isUnlocking ? 'Checking Code…' : 'Unlock Group'}</span>
             </button>
           </form>
         ) : (
-          <form onSubmit={handleCreateSubmit} className="mt-5 space-y-3.5">
+          <form onSubmit={handleCreateSubmit} className="mt-5 space-y-3">
+            <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-950">
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                Owner-Only Group Creation
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOwnerCreate(false);
+                  setCreateError('');
+                  setAdminKey('');
+                }}
+                className="text-[11px] font-medium text-emerald-800 underline"
+              >
+                Back
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="owner-admin-key"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Owner Admin Key
+              </label>
+              <input
+                id="owner-admin-key"
+                type="password"
+                autoComplete="off"
+                value={adminKey}
+                onChange={(e) => {
+                  setAdminKey(e.target.value);
+                  setCreateError('');
+                }}
+                placeholder="Enter server owner key…"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-base text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none sm:text-sm"
+              />
+            </div>
+
             <div>
               <label
                 htmlFor="new-group-name"
@@ -198,7 +241,7 @@ export function GroupAccessGate({
                   setMemberNamesRaw(e.target.value);
                   setCreateError('');
                 }}
-                placeholder="e.g. Lance, Darryll, Kheila"
+                placeholder="e.g. Lance Chan, Darryll, Kheila"
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-base text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none sm:text-sm"
               />
             </div>
@@ -242,22 +285,41 @@ export function GroupAccessGate({
 
             <button
               type="submit"
-              className="btn-tactile flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700"
+              disabled={isCreating}
+              className="btn-tactile flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
             >
-              <Users className="h-4 w-4" />
-              <span>Create &amp; Enter Group</span>
+              {isCreating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Users className="h-4 w-4" />
+              )}
+              <span>{isCreating ? 'Creating…' : 'Create & Enter Group'}</span>
             </button>
           </form>
         )}
 
-        <div className="mt-5 border-t border-slate-100 pt-4 text-center">
+        <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
           <button
             type="button"
             onClick={onEnterGuest}
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 hover:underline"
+            className="font-medium text-slate-500 hover:text-slate-800 hover:underline"
           >
-            Continue as Guest (Demo Mode)
+            Continue as Guest (Demo)
           </button>
+
+          {!showOwnerCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowOwnerCreate(true);
+                setJoinError('');
+              }}
+              className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800 hover:underline"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Owner Admin</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

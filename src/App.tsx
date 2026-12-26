@@ -23,6 +23,7 @@ import {
 } from './services/storageService';
 import {
   GUEST_SESSION_CODE,
+  createGroupAsOwner,
   fetchGroupCloudState,
   isValidGroupCode,
   loadActiveGroupCode,
@@ -33,6 +34,7 @@ import {
   saveActiveGroupCode,
   syncGroupCloudState,
   upsertSavedGroup,
+  verifyAndResolveGroupCode,
 } from './services/groupService';
 import type {
   ExpenseCategory,
@@ -52,37 +54,51 @@ import { GroupManagerModal } from './components/GroupManagerModal';
 
 type MobileTab = 'receipt' | 'split' | 'breakdown';
 
+function extractCodeFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  if (hash.startsWith('#')) {
+    const hashCode = new URLSearchParams(hash.slice(1)).get('code');
+    if (hashCode) return hashCode;
+  }
+  return new URLSearchParams(window.location.search).get('code');
+}
+
 function resolveInitialSession(): {
   activeCode: string | null;
   group: FriendGroup | null;
+  pendingVerifyCode: string | null;
 } {
   if (typeof window !== 'undefined') {
-    const urlCode = new URLSearchParams(window.location.search).get('code');
+    const urlCode = extractCodeFromLocation();
     if (urlCode) {
       const normalized = normalizeGroupCode(urlCode);
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {
+        // ignore
+      }
       if (isValidGroupCode(normalized)) {
-        const group = resolveOrCreateGroupForCode(normalized);
-        saveActiveGroupCode(group.code);
-        try {
-          const cleanUrl = `${window.location.pathname}${window.location.hash}`;
-          window.history.replaceState({}, '', cleanUrl);
-        } catch {
-          // ignore
+        const localSaved = loadSavedGroups().find((g) => g.code === normalized);
+        if (localSaved || normalized === 'BACKGATERS') {
+          const group = resolveOrCreateGroupForCode(normalized);
+          saveActiveGroupCode(group.code);
+          return { activeCode: group.code, group, pendingVerifyCode: null };
         }
-        return { activeCode: group.code, group };
+        return { activeCode: null, group: null, pendingVerifyCode: normalized };
       }
     }
   }
 
   const savedCode = loadActiveGroupCode();
   if (!savedCode) {
-    return { activeCode: null, group: null };
+    return { activeCode: null, group: null, pendingVerifyCode: null };
   }
   if (savedCode === GUEST_SESSION_CODE) {
-    return { activeCode: GUEST_SESSION_CODE, group: null };
+    return { activeCode: GUEST_SESSION_CODE, group: null, pendingVerifyCode: null };
   }
   const group = resolveOrCreateGroupForCode(savedCode);
-  return { activeCode: group.code, group };
+  return { activeCode: group.code, group, pendingVerifyCode: null };
 }
 
 export function App() {
@@ -233,15 +249,43 @@ export function App() {
     showToast(`Opened ${group.name} (${group.code})`);
   };
 
-  const handleUnlockGroupCode = (rawCode: string) => {
-    const group = resolveOrCreateGroupForCode(rawCode);
-    enterGroupSession(group);
+  const handleUnlockGroupCode = async (rawCode: string): Promise<string | null> => {
+    const res = await verifyAndResolveGroupCode(rawCode);
+    if (!res.ok) {
+      return res.error;
+    }
+    enterGroupSession(res.group);
+    if (res.cloudState) {
+      const merged = mergeHistoryRecords(
+        loadHistory(res.group.code),
+        res.cloudState.history
+      );
+      replaceGroupHistory(merged, res.group.code);
+      setHistory(merged);
+      setCloudSyncState(res.cloudEnabled ? 'synced' : 'local');
+    }
+    return null;
   };
 
-  const handleCreateGroup = (name: string, code: string, members: Friend[]) => {
-    const group = resolveOrCreateGroupForCode(code, name, members);
-    enterGroupSession(group);
-    void syncGroupCloudState(group.code, group, []);
+  useEffect(() => {
+    if (initialSession.pendingVerifyCode) {
+      void handleUnlockGroupCode(initialSession.pendingVerifyCode);
+    }
+  }, []);
+
+  const handleCreateGroupAsOwner = async (params: {
+    name: string;
+    code: string;
+    members: Friend[];
+    adminKey: string;
+  }): Promise<string | null> => {
+    const res = await createGroupAsOwner(params);
+    if (!res.ok) {
+      return res.error;
+    }
+    enterGroupSession(res.group);
+    setCloudSyncState(res.cloudEnabled ? 'synced' : 'local');
+    return null;
   };
 
   const handleEnterGuest = () => {
@@ -602,7 +646,7 @@ export function App() {
     return (
       <GroupAccessGate
         onUnlockCode={handleUnlockGroupCode}
-        onCreateGroup={handleCreateGroup}
+        onCreateGroupAsOwner={handleCreateGroupAsOwner}
         onEnterGuest={handleEnterGuest}
       />
     );
@@ -868,7 +912,7 @@ export function App() {
         savedGroups={savedGroups}
         cloudEnabled={cloudSyncState === 'synced'}
         onSelectGroupCode={handleUnlockGroupCode}
-        onCreateGroup={handleCreateGroup}
+        onCreateGroupAsOwner={handleCreateGroupAsOwner}
         onAddMember={handleAddFriend}
         onRemoveMember={handleRemoveFriend}
         onRestoreBackGaters={handleRestoreBackGaters}

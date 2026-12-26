@@ -224,7 +224,9 @@ export function mergeHistoryRecords(
 export interface GroupCloudResponse {
   ok: boolean;
   cloudEnabled: boolean;
+  exists?: boolean;
   state: GroupCloudState | null;
+  error?: string;
 }
 
 export async function fetchGroupCloudState(
@@ -238,12 +240,157 @@ export async function fetchGroupCloudState(
       `/api/group-state?code=${encodeURIComponent(code)}`,
       { method: 'GET' }
     );
-    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.toLowerCase().includes('application/json')) return null;
     const data = (await res.json()) as GroupCloudResponse;
     if (!data || typeof data.ok !== 'boolean') return null;
     return data;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Verifies an entered group code against the server (or local saved/built-in
+ * registry when cloud storage is not configured) without creating arbitrary groups.
+ */
+export async function verifyAndResolveGroupCode(
+  rawCode: string
+): Promise<
+  | {
+      ok: true;
+      group: FriendGroup;
+      cloudState: GroupCloudState | null;
+      cloudEnabled: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const code = normalizeGroupCode(rawCode);
+  if (!isValidGroupCode(code)) {
+    return {
+      ok: false,
+      error: 'Enter a valid code (4–32 letters, numbers, or hyphens).',
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `/api/group-state?code=${encodeURIComponent(code)}`,
+      { method: 'GET' }
+    );
+    const ct = res.headers.get('content-type') ?? '';
+    if (ct.toLowerCase().includes('application/json')) {
+      const data = (await res.json()) as GroupCloudResponse;
+      if (res.status === 429) {
+        return {
+          ok: false,
+          error: data.error || 'Too many attempts. Wait a few minutes and try again.',
+        };
+      }
+      if (res.status === 404 || (res.ok && data.cloudEnabled && !data.state)) {
+        return {
+          ok: false,
+          error: 'Unknown group code. Ask Darryll for your group code.',
+        };
+      }
+      if (res.ok && data.state?.group) {
+        upsertSavedGroup(data.state.group);
+        return {
+          ok: true,
+          group: data.state.group,
+          cloudState: data.state,
+          cloudEnabled: data.cloudEnabled,
+        };
+      }
+    }
+  } catch {
+    // Offline or network unreachable — fall through to local saved registry
+  }
+
+  const saved = loadSavedGroups().find((g) => g.code === code);
+  if (saved) {
+    return { ok: true, group: saved, cloudState: null, cloudEnabled: false };
+  }
+  if (code === BACKGATERS_CODE) {
+    const bg = createBackGatersGroup();
+    upsertSavedGroup(bg);
+    return { ok: true, group: bg, cloudState: null, cloudEnabled: false };
+  }
+
+  return {
+    ok: false,
+    error: 'Unknown group code. Ask Darryll for your group code.',
+  };
+}
+
+/**
+ * Creates a new permanent group via the owner-authenticated `POST /api/group-state`
+ * endpoint. Never creates unauthenticated groups locally if the server rejects.
+ */
+export async function createGroupAsOwner(params: {
+  name: string;
+  code: string;
+  members: Friend[];
+  adminKey: string;
+}): Promise<
+  | { ok: true; group: FriendGroup; cloudEnabled: boolean }
+  | { ok: false; error: string }
+> {
+  const code = normalizeGroupCode(params.code);
+  const name = params.name.trim().slice(0, 60);
+  const adminKey = params.adminKey.trim();
+
+  if (name.length < 2) {
+    return { ok: false, error: 'Enter a group name (at least 2 characters).' };
+  }
+  if (!isValidGroupCode(code)) {
+    return { ok: false, error: 'Code must be 4–32 letters, numbers, or hyphens.' };
+  }
+  if (params.members.length === 0) {
+    return { ok: false, error: 'Add at least 1 permanent member.' };
+  }
+  if (!adminKey) {
+    return { ok: false, error: 'Owner Admin Key is required to create groups.' };
+  }
+
+  try {
+    const res = await fetch('/api/group-state', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Key': adminKey,
+      },
+      body: JSON.stringify({
+        name,
+        code,
+        members: params.members,
+      }),
+    });
+
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.toLowerCase().includes('application/json')) {
+      return {
+        ok: false,
+        error: 'Owner group creation requires the deployed server (GROUP_ADMIN_SECRET).',
+      };
+    }
+
+    const data = (await res.json()) as GroupCloudResponse;
+    if (!res.ok || !data.ok || !data.state?.group) {
+      return {
+        ok: false,
+        error: data.error || `Unable to create group (HTTP ${res.status}).`,
+      };
+    }
+
+    upsertSavedGroup(data.state.group);
+    return {
+      ok: true,
+      group: data.state.group,
+      cloudEnabled: data.cloudEnabled,
+    };
+  } catch {
+    return { ok: false, error: 'Unable to reach server to verify Owner Admin Key.' };
   }
 }
 

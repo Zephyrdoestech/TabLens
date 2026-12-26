@@ -150,6 +150,23 @@ describe('api/scan-receipt', () => {
     expect(res.status).toBe(413);
   });
 
+  it('rejects oversized chunked request bodies without Content-Length with 413', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const oversizedBody = JSON.stringify({
+      imageDataUrl: `data:image/jpeg;base64,${'A'.repeat(9_000_050)}`,
+    });
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-real-ip': '2.2.2.3',
+      },
+      body: oversizedBody,
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(413);
+  });
+
   it('rejects invalid image formats with 400', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     const req = new Request('https://example.com/api/scan-receipt', {

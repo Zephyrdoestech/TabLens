@@ -473,7 +473,11 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    body = await request.json();
+    const rawText = await request.text();
+    if (rawText.length > MAX_CONTENT_LENGTH_BYTES) {
+      return jsonResponse({ error: 'Receipt image payload too large.' }, 413, secHeaders);
+    }
+    body = JSON.parse(rawText);
   } catch {
     return jsonResponse({ error: 'Invalid JSON request body.' }, 400, secHeaders);
   }

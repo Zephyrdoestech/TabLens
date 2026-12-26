@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFriendsFromNames,
+  createGroupAsOwner,
   isValidGroupCode,
   loadActiveGroupCode,
   loadSavedGroups,
@@ -8,12 +9,15 @@ import {
   normalizeGroupCode,
   resolveOrCreateGroupForCode,
   saveActiveGroupCode,
+  verifyAndResolveGroupCode,
 } from './groupService';
 import { BACKGATERS_CODE, createDemoReceiptForFriends } from '../data/demoPresets';
 import { loadHistory, saveReceiptToHistory } from './storageService';
 import type { SavedReceiptRecord } from '../types/receipt';
 
 describe('groupService', () => {
+  const originalFetch = globalThis.fetch;
+
   beforeEach(() => {
     const store = new Map<string, string>();
     Object.defineProperty(globalThis, 'window', {
@@ -26,6 +30,11 @@ describe('groupService', () => {
       },
       configurable: true,
     });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
   });
 
   it('normalizes and validates permanent group codes', () => {
@@ -95,5 +104,33 @@ describe('groupService', () => {
     const merged = mergeHistoryRecords([localRec], [remoteOlder, remoteDeleted], ['r-del']);
     expect(merged).toHaveLength(1);
     expect(merged[0].grandTotalCents).toBe(5000);
+  });
+
+  it('rejects unknown codes in verifyAndResolveGroupCode and blocks unauthenticated createGroupAsOwner', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error: 'Unknown group code.' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    ) as unknown as typeof fetch;
+
+    const unknownRes = await verifyAndResolveGroupCode('RANDOM99');
+    expect(unknownRes.ok).toBe(false);
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Invalid owner admin key.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    ) as unknown as typeof fetch;
+
+    const createRes = await createGroupAsOwner({
+      name: 'Blocked Group',
+      code: 'BLOCKED1',
+      members: buildFriendsFromNames(['Alex']),
+      adminKey: 'bad-key',
+    });
+    expect(createRes.ok).toBe(false);
+    expect(loadSavedGroups()).toHaveLength(0);
   });
 });
