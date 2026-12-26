@@ -2,17 +2,16 @@
 
 ## Extraction Modes
 
-1. **Tesseract.js (Default, Client-Side)**:
+1. **Built-in AI Vision (Default — Serverless Proxy)**:
+   - Compresses uploaded receipt image on an offscreen `<canvas>` (`<= 1600px`, JPEG `0.85`) and sends it to `/api/scan-receipt`.
+   - The Vercel serverless function reads `GEMINI_API_KEY` (or `OPENAI_API_KEY`) from server environment variables, enforces per-IP rate limiting (`15` requests / `10 min`), and returns structured JSON for both printed and handwritten receipts.
+   - Falls back gracefully to local `Tesseract.js` if `/api/scan-receipt` is unavailable (e.g. static GitHub Pages host) or returns an error.
+2. **Tesseract.js (Offline Local OCR)**:
    - Validates image MIME type (`image/jpeg`, `image/png`, `image/webp`) and max file size (`15 MB`).
-   - Preprocesses image on an offscreen `<canvas>` (grayscale + `1.25x` contrast boost) while preserving original image dimensions and DataURL for display.
-   - Runs `createWorker('eng')` and normalizes line bounding boxes to `[0, 1]` ratios.
-   - Parses lines via `parseReceiptLines`: extracts merchant name, date, quantities (`2x`, `2 @`), unit/total prices, tax, tip, discounts, and auto-tags categories (`Food`, `Drinks`, `Groceries`, `Other`).
-2. **BYOK Vision AI (Optional OpenAI / Gemini)**:
-   - Uses user-supplied API key stored only in browser `localStorage`.
-   - Enforces a `25s` `AbortController` timeout.
-   - Sends Gemini key via `x-goog-api-key` header (never URL query params).
-   - Validates external JSON output through `validateVisionPayload` before mapping to `ReceiptData`.
-   - **Graceful Fallback**: Any missing key, network failure, timeout, HTTP error, or malformed JSON falls back automatically to `scanReceiptWithTesseract`.
+   - Upscales low-res photos and applies percentile auto-levels contrast stretching on an offscreen `<canvas>`.
+   - Runs `createWorker('eng')` with `{ blocks: true }` and normalizes line bounding boxes to `[0, 1]` ratios.
+3. **BYOK Vision AI (Optional OpenAI / Gemini)**:
+   - Uses user-supplied API key stored only in browser `localStorage`, with `28s` timeout and automatic `Tesseract.js` fallback.
 
 ## Related Pages
 

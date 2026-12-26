@@ -2,17 +2,13 @@
 
 ## Trust Boundaries & Controls
 
-1. **BYOK API Keys (`localStorage`)**:
-   - Keys are stored strictly in `window.localStorage` (`tablens_vision_settings_v1`) and never logged to `console`.
-   - A one-click **Clear API Key** action wipes the stored key immediately.
-   - Gemini requests pass the key in the `x-goog-api-key` HTTP header rather than URL query parameters so keys are not exposed in URL strings.
-   - Error messages returned to the UI (`fallbackReason`) never echo API keys or raw HTTP response bodies.
-2. **Untrusted External Vision Responses**:
-   - All OpenAI/Gemini JSON payloads pass through `validateVisionPayload`:
-     - Rejects non-object payloads.
-     - Caps item array length (`<= 200`), truncates strings (`<= 120` chars), clamps quantities (`1..999`) and monetary amounts (`0..10_000_000` cents), validates `YYYY-MM-DD` dates, and clamps bounding-box coordinates to `[0, 1]`.
-   - All parsed text renders strictly as React text nodes (no `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `Function`).
-3. **File Uploads**:
-   - `validateReceiptImageFile` enforces allowlisted MIME types (`image/jpeg`, `image/png`, `image/webp`) and a `15 MB` size cap before reading bytes.
-4. **LocalStorage Persistence**:
-   - `loadHistory` and `loadVisionSettings` wrap `JSON.parse` in `try/catch` and validate structure before use, falling back safely if storage is corrupted or unavailable.
+1. **Built-in Serverless Proxy (`api/scan-receipt.ts`)**:
+   - `GEMINI_API_KEY` / `OPENAI_API_KEY` live exclusively in server environment variables and are never bundled into frontend JS.
+   - Enforces per-IP sliding-window rate limiting (`15` requests per `10 minutes`), `8 MB` payload cap, strict `data:image/(jpeg|png|webp);base64,` validation, and `25s` upstream timeout.
+2. **Optional BYOK API Keys (`localStorage`)**:
+   - Personal keys are stored strictly in `window.localStorage` (`tablens_vision_settings_v1`), never logged to `console`, and wipeable in one click via **Clear API Key**.
+   - Gemini requests pass the key in the `x-goog-api-key` HTTP header rather than URL query parameters.
+3. **Private Per-Browser History (`localStorage`)**:
+   - Each user's receipt history (`tablens_receipt_history_v1`) starts empty and stays local to their own browser, with JSON export/import validation (`isValidHistoryRecord`).
+4. **Untrusted External Vision Responses & XSS Prevention**:
+   - All proxy/OpenAI/Gemini JSON payloads pass through `validateVisionPayload` (item cap, string truncation, numeric clamping, bbox `[0, 1]` clamping) and render strictly as React text nodes.

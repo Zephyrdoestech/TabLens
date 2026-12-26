@@ -12,9 +12,12 @@ import {
 } from './engine/splitCalculator';
 import { scanReceiptWithVisionAI } from './services/ocrService';
 import {
+  clearAllHistory,
   clearVisionApiKey,
   deleteHistoryRecord,
+  importHistoryJson,
   loadHistory,
+  loadSampleHistory,
   loadVisionSettings,
   saveReceiptToHistory,
   saveVisionSettings,
@@ -479,6 +482,19 @@ export function App() {
             setHistory(deleteHistoryRecord(id));
             showToast('Removed receipt from history', 'info');
           }}
+          onLoadSampleHistory={() => {
+            setHistory(loadSampleHistory());
+            showToast('Loaded 3 sample receipts into history');
+          }}
+          onClearAllHistory={() => {
+            setHistory(clearAllHistory());
+            showToast('Cleared personal receipt history', 'info');
+          }}
+          onImportHistory={(rawJson) => {
+            const next = importHistoryJson(rawJson);
+            setHistory(next);
+            showToast(`Imported backup (${next.length} total saved)`);
+          }}
           onNotify={(msg) => showToast(msg)}
         />
       )}
@@ -494,7 +510,7 @@ export function App() {
         onClearApiKey={() => {
           const cleared = clearVisionApiKey();
           setVisionSettings(cleared);
-          showToast('Cleared Vision API key — using local Tesseract.js', 'info');
+          showToast('Cleared personal API key — using Built-in AI Vision', 'info');
         }}
         onClose={() => setIsSettingsOpen(false)}
       />

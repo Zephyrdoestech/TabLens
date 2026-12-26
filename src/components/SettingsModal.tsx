@@ -11,6 +11,7 @@ interface SettingsModalProps {
 }
 
 const DEFAULT_MODELS: Record<VisionProvider, string> = {
+  builtin: '',
   tesseract: '',
   openai: 'gpt-4o-mini',
   gemini: 'gemini-2.5-flash',
@@ -40,7 +41,7 @@ export function SettingsModal({
 
   const handleProviderChange = (next: VisionProvider) => {
     setProvider(next);
-    if (next !== 'tesseract') {
+    if (next === 'openai' || next === 'gemini') {
       setModel(DEFAULT_MODELS[next]);
     }
   };
@@ -81,19 +82,24 @@ export function SettingsModal({
               {(
                 [
                   {
-                    id: 'tesseract',
-                    title: 'Tesseract.js (Local Browser OCR)',
-                    desc: 'Free, private, runs 100% client-side with bounding boxes.',
+                    id: 'builtin',
+                    title: 'Built-in AI Vision (Automatic — No Key Needed)',
+                    desc: 'Uses the app server proxy so friends scan handwritten & printed receipts with zero setup. Falls back to Tesseract.js if unavailable.',
                   },
                   {
-                    id: 'openai',
-                    title: 'OpenAI Vision (BYOK)',
-                    desc: 'Best for crumpled, handwritten, or complex receipts.',
+                    id: 'tesseract',
+                    title: 'Tesseract.js (Offline Local OCR)',
+                    desc: 'Free, 100% in-browser OCR for printed receipts with bounding boxes.',
                   },
                   {
                     id: 'gemini',
-                    title: 'Google Gemini Vision (BYOK)',
-                    desc: 'Fast multimodal extraction with structured JSON output.',
+                    title: 'Google Gemini Vision (Own Key)',
+                    desc: 'Use your personal Gemini API key directly from your browser.',
+                  },
+                  {
+                    id: 'openai',
+                    title: 'OpenAI Vision (Own Key)',
+                    desc: 'Use your personal OpenAI API key directly from your browser.',
                   },
                 ] as const
               ).map((opt) => (
@@ -107,12 +113,12 @@ export function SettingsModal({
                       : 'border-slate-200 bg-white hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-900">
                       {opt.title}
                     </span>
                     <span
-                      className={`h-3.5 w-3.5 rounded-full border ${
+                      className={`h-3.5 w-3.5 shrink-0 rounded-full border ${
                         provider === opt.id
                           ? 'border-4 border-indigo-600 bg-white'
                           : 'border-slate-300'
@@ -125,7 +131,7 @@ export function SettingsModal({
             </div>
           </div>
 
-          {provider !== 'tesseract' && (
+          {(provider === 'openai' || provider === 'gemini') && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
               <label className="block">
                 <span className="text-xs font-semibold text-slate-700">
@@ -165,8 +171,9 @@ export function SettingsModal({
           <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
             <p>
-              API keys stay strictly in your browser&apos;s <code className="font-mono">localStorage</code>.
-              If no key is set or a request fails, TabLens falls back automatically to local Tesseract.js.
+              Personal API keys stay strictly in your browser&apos;s{' '}
+              <code className="font-mono">localStorage</code>. Built-in AI Vision uses the
+              app&apos;s serverless proxy without exposing any keys to users.
             </p>
           </div>
         </div>
@@ -178,7 +185,7 @@ export function SettingsModal({
                 type="button"
                 onClick={() => {
                   setApiKey('');
-                  setProvider('tesseract');
+                  setProvider('builtin');
                   onClearApiKey();
                 }}
                 className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"

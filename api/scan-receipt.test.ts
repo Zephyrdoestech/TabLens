@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST, resetRateLimitBuckets } from './scan-receipt';
+
+const SAMPLE_IMAGE_DATA_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+
+describe('api/scan-receipt', () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    resetRateLimitBuckets();
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ALLOWED_ORIGIN;
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('returns 503 when no server API key is configured', async () => {
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(503);
+  });
+
+  it('rejects invalid image formats with 400', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '1.2.3.4' },
+      body: JSON.stringify({ imageDataUrl: 'data:application/pdf;base64,AAAA' }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+  });
+
+  it('calls Gemini via x-goog-api-key header and returns structured JSON', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      merchantName: 'Islandphoto Center, Inc.',
+                      date: '2025-07-14',
+                      tax: 12.86,
+                      tip: 0,
+                      discount: 0,
+                      items: [
+                        {
+                          name: '2x2 ID Photo',
+                          quantity: 1,
+                          unitPrice: 120,
+                          totalPrice: 120,
+                          category: 'Other',
+                          confidence: 0.92,
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '5.6.7.8' },
+      body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      provider: string;
+      payload: { merchantName: string; items: Array<{ name: string }> };
+    };
+    expect(body.provider).toBe('gemini');
+    expect(body.payload.merchantName).toBe('Islandphoto Center, Inc.');
+    expect(body.payload.items).toHaveLength(1);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).not.toContain('test-gemini-key');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe(
+      'test-gemini-key'
+    );
+  });
+
+  it('enforces per-IP rate limit (429 after 15 requests)', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    globalThis.fetch = vi.fn().mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ merchantName: 'Test', items: [] }) }],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    ) as unknown as typeof fetch;
+
+    for (let i = 0; i < 15; i++) {
+      const res = await POST(
+        new Request('https://example.com/api/scan-receipt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+          body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+        })
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await POST(
+      new Request('https://example.com/api/scan-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+        body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+      })
+    );
+    expect(blocked.status).toBe(429);
+  });
+});

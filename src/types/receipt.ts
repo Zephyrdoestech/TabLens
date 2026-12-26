@@ -46,7 +46,13 @@ export interface Friend {
   colorKey: FriendColorKey;
 }
 
-export type OcrSource = 'preset' | 'tesseract' | 'openai' | 'gemini' | 'manual';
+export type OcrSource =
+  | 'preset'
+  | 'builtin'
+  | 'tesseract'
+  | 'openai'
+  | 'gemini'
+  | 'manual';
 
 export interface ReceiptData {
   id: string;
@@ -140,7 +146,7 @@ export interface SavedReceiptRecord {
   categoryTotalsCents: Record<ExpenseCategory, number>;
 }
 
-export type VisionProvider = 'tesseract' | 'openai' | 'gemini';
+export type VisionProvider = 'builtin' | 'tesseract' | 'openai' | 'gemini';
 
 export interface VisionSettings {
   provider: VisionProvider;

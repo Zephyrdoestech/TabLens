@@ -698,11 +698,29 @@ const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwri
 }
 For bbox, estimate normalized 0..1 coordinates on the image for each item row. Return ONLY valid JSON without markdown fences.`;
 
-const VISION_TIMEOUT_MS = 25_000;
+function compressImageForProxy(img: HTMLImageElement): string {
+  const natW = img.naturalWidth || img.width || 800;
+  const natH = img.naturalHeight || img.height || 1200;
+  const maxDim = 1600;
+  const ratio = natW > maxDim || natH > maxDim ? Math.min(maxDim / natW, maxDim / natH) : 1;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(natW * ratio));
+  canvas.height = Math.max(1, Math.round(natH * ratio));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return img.src;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+const VISION_TIMEOUT_MS = 28_000;
 
 /**
- * Runs BYOK OpenAI or Gemini Vision extraction when configured, falling back gracefully
- * to client-side Tesseract.js on missing keys, timeouts, or API errors.
+ * Runs Built-in Server Proxy, BYOK OpenAI, or BYOK Gemini Vision extraction,
+ * falling back gracefully to client-side Tesseract.js on missing keys, timeouts, or errors.
  */
 export async function scanReceiptWithVisionAI(
   file: File,
@@ -714,27 +732,69 @@ export async function scanReceiptWithVisionAI(
     throw new Error(fileCheck.reason);
   }
 
-  if (settings.provider === 'tesseract' || !settings.apiKey.trim()) {
+  if (settings.provider === 'tesseract') {
     const receipt = await scanReceiptWithTesseract(file, onProgress);
     return { receipt };
+  }
+
+  if (
+    (settings.provider === 'openai' || settings.provider === 'gemini') &&
+    !settings.apiKey.trim()
+  ) {
+    const receipt = await scanReceiptWithTesseract(file, onProgress);
+    return {
+      receipt,
+      fallbackReason: 'No personal API key set — parsed locally with Tesseract.js',
+    };
   }
 
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), VISION_TIMEOUT_MS);
 
   try {
-    onProgress?.(
-      15,
-      `Preparing image for ${settings.provider === 'openai' ? 'OpenAI' : 'Gemini'} Vision…`
-    );
+    const providerLabel =
+      settings.provider === 'builtin'
+        ? 'Built-in AI Vision'
+        : settings.provider === 'openai'
+          ? 'OpenAI Vision'
+          : 'Gemini Vision';
+    onProgress?.(15, `Preparing image for ${providerLabel}…`);
     const imageDataUrl = await readFileAsDataUrl(file);
     const img = await loadImageElement(imageDataUrl);
     const imageWidth = img.naturalWidth || img.width || 800;
     const imageHeight = img.naturalHeight || img.height || 1200;
 
     let rawJsonText = '';
+    let parsedPayload: unknown = null;
 
-    if (settings.provider === 'openai') {
+    if (settings.provider === 'builtin') {
+      onProgress?.(45, 'Analyzing receipt with Built-in AI Vision…');
+      const compressed = compressImageForProxy(img);
+      const proxyUrl =
+        (import.meta.env?.VITE_VISION_PROXY_URL as string | undefined)?.trim() ||
+        '/api/scan-receipt';
+
+      const res = await fetch(proxyUrl, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: compressed }),
+      });
+
+      if (!res.ok) {
+        let errMsg = `Proxy status ${res.status}`;
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson?.error) errMsg = errJson.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(errMsg);
+      }
+
+      const data = (await res.json()) as { payload?: unknown };
+      parsedPayload = data?.payload;
+    } else if (settings.provider === 'openai') {
       onProgress?.(45, 'Analyzing receipt with OpenAI Vision…');
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -808,13 +868,15 @@ export async function scanReceiptWithVisionAI(
     }
 
     onProgress?.(85, 'Validating AI response…');
-    const cleaned = rawJsonText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-    const parsedJson = JSON.parse(cleaned);
-    const validated = validateVisionPayload(parsedJson);
+    if (parsedPayload === null) {
+      const cleaned = rawJsonText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      parsedPayload = JSON.parse(cleaned);
+    }
+    const validated = validateVisionPayload(parsedPayload);
 
     onProgress?.(100, 'Complete');
     return {

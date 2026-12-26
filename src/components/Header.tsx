@@ -40,11 +40,13 @@ export function Header({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const engineLabel =
-    visionSettings.provider === 'openai' && visionSettings.apiKey.trim()
-      ? 'OpenAI AI'
-      : visionSettings.provider === 'gemini' && visionSettings.apiKey.trim()
-        ? 'Gemini AI'
-        : 'Tesseract';
+    visionSettings.provider === 'builtin'
+      ? 'AI Vision'
+      : visionSettings.provider === 'openai' && visionSettings.apiKey.trim()
+        ? 'OpenAI AI'
+        : visionSettings.provider === 'gemini' && visionSettings.apiKey.trim()
+          ? 'Gemini AI'
+          : 'Tesseract';
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
