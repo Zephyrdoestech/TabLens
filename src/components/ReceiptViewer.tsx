@@ -162,14 +162,14 @@ export function ReceiptViewer({
 
         {/* OCR Scanning overlay */}
         {isScanning && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[1px]">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-100/95 p-4 backdrop-blur-xs">
             {previewImageUrl ? (
-              <div className="relative flex max-h-full w-full max-w-[330px] flex-col items-center">
+              <div className="relative flex max-h-full w-full max-w-[320px] flex-col items-center">
                 <div className="relative w-full overflow-hidden rounded-lg border border-emerald-400/50 bg-white shadow-lg">
                   <img
                     src={previewImageUrl}
                     alt="Receipt being scanned"
-                    className="block max-h-[58vh] w-full object-contain"
+                    className="block max-h-[44vh] w-full object-contain"
                   />
                   <div className="animate-scan-sweep pointer-events-none absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_12px_rgba(16,185,129,0.9)]" />
                 </div>
