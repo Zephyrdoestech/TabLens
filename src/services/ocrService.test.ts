@@ -7,7 +7,7 @@ import {
 } from './ocrService';
 
 describe('validateReceiptImageFile', () => {
-  it('accepts JPG, PNG, and WebP within 15MB and rejects others', () => {
+  it('accepts JPG, PNG, WebP, HEIC/HEIF, and empty-MIME camera captures within 25MB', () => {
     expect(validateReceiptImageFile({ type: 'image/jpeg', size: 1024 })).toEqual({
       ok: true,
     });
@@ -17,12 +17,25 @@ describe('validateReceiptImageFile', () => {
     expect(validateReceiptImageFile({ type: 'image/webp', size: 5000 })).toEqual({
       ok: true,
     });
+    expect(validateReceiptImageFile({ type: 'image/heic', size: 5000 })).toEqual({
+      ok: true,
+    });
+    expect(validateReceiptImageFile({ type: 'image/heif', size: 5000 })).toEqual({
+      ok: true,
+    });
+    expect(
+      validateReceiptImageFile({ type: '', size: 20 * 1024 * 1024, name: 'IMG_001.jpg' })
+    ).toEqual({ ok: true });
+
     expect(validateReceiptImageFile({ type: 'application/pdf', size: 5000 }).ok).toBe(
+      false
+    );
+    expect(validateReceiptImageFile({ type: '', size: 5000, name: 'notes.txt' }).ok).toBe(
       false
     );
     expect(validateReceiptImageFile({ type: 'image/png', size: 0 }).ok).toBe(false);
     expect(
-      validateReceiptImageFile({ type: 'image/png', size: 20 * 1024 * 1024 }).ok
+      validateReceiptImageFile({ type: 'image/png', size: 26 * 1024 * 1024 }).ok
     ).toBe(false);
   });
 });

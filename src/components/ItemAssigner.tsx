@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   Edit3,
   Plus,
@@ -44,6 +45,7 @@ interface ItemAssignerProps {
   onChangePaidBy: (friendId: string) => void;
   onRetryScan?: () => void;
   onOfflineScan?: () => void;
+  onRetakePhoto?: () => void;
 }
 
 const CATEGORIES: ItemCategory[] = ['Food', 'Drinks', 'Groceries', 'Other'];
@@ -79,6 +81,7 @@ export function ItemAssigner({
   onChangePaidBy,
   onRetryScan,
   onOfflineScan,
+  onRetakePhoto,
 }: ItemAssignerProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -363,6 +366,16 @@ export function ItemAssigner({
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>Retry Scan</span>
+                    </button>
+                  )}
+                  {onRetakePhoto && (
+                    <button
+                      type="button"
+                      onClick={onRetakePhoto}
+                      className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>Retake Photo</span>
                     </button>
                   )}
                   {receipt.scanError && onOfflineScan && (

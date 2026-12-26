@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import {
   BarChart3,
   BookmarkCheck,
+  Camera,
   Receipt,
   Upload,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ interface HeaderProps {
   onChangeView: (view: AppView) => void;
   activePresetId?: string;
   onSelectPreset: (presetId: string) => void;
+  onTakePhoto: () => void;
   onUploadFile: (file: File) => void;
   onSaveToHistory: () => void;
   historyCount: number;
@@ -25,6 +27,7 @@ export function Header({
   onChangeView,
   activePresetId,
   onSelectPreset,
+  onTakePhoto,
   onUploadFile,
   onSaveToHistory,
   historyCount,
@@ -112,11 +115,11 @@ export function Header({
         )}
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -130,11 +133,23 @@ export function Header({
           <button
             type="button"
             disabled={isScanning}
+            onClick={onTakePhoto}
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 disabled:opacity-60 sm:px-3 sm:text-sm"
+            title="Take a photo of a receipt with your phone camera"
+          >
+            <Camera className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{isScanning ? 'Scanning…' : 'Take Photo'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isScanning}
             onClick={() => fileInputRef.current?.click()}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 disabled:opacity-60 sm:text-sm"
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60 sm:text-sm"
+            title="Upload an existing receipt image"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>{isScanning ? 'Scanning…' : 'Upload Receipt'}</span>
+            <span className="hidden sm:inline">Upload</span>
           </button>
 
           {activeView === 'studio' && (

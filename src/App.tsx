@@ -58,6 +58,11 @@ export function App() {
   );
   const toastTimerRef = useRef<number | null>(null);
   const lastUploadedFileRef = useRef<File | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  const triggerCameraCapture = () => {
+    cameraInputRef.current?.click();
+  };
 
   const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
     if (toastTimerRef.current !== null) {
@@ -120,6 +125,7 @@ export function App() {
           } from ${scanned.merchantName}`
         );
       }
+      setMobileTab('split');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to scan receipt image';
       showToast(msg, 'info');
@@ -341,11 +347,27 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleUploadFile(file);
+            e.target.value = '';
+          }
+        }}
+      />
+
       <Header
         activeView={activeView}
         onChangeView={setActiveView}
         activePresetId={receipt.presetId}
         onSelectPreset={handleSelectPreset}
+        onTakePhoto={triggerCameraCapture}
         onUploadFile={handleUploadFile}
         onSaveToHistory={handleSaveToHistory}
         historyCount={history.length}
@@ -401,6 +423,7 @@ export function App() {
                     setMobileTab('split');
                   }}
                   onUploadFile={handleUploadFile}
+                  onTakePhoto={triggerCameraCapture}
                   isScanning={isScanning}
                   scanProgress={scanProgress}
                   scanStatus={scanStatus}
@@ -465,6 +488,7 @@ export function App() {
                         }
                       : undefined
                   }
+                  onRetakePhoto={triggerCameraCapture}
                 />
               </div>
 

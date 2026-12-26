@@ -6,7 +6,7 @@ A fast, client-friendly **Receipt Scanner, Expense Breakdown & Centavo-Exact Bil
 
 ## Key Features
 
-- **One-Click Receipt Scanning**: Upload `JPG`, `PNG`, or `WebP` receipts (printed or handwritten). Uses `/api/scan-receipt` (Vercel serverless endpoint with `GEMINI_API_KEY` or `OPENAI_API_KEY` kept strictly on the server) and falls back automatically to lazy-loaded client-side OCR when running offline or on static hosts.
+- **One-Tap Phone Camera & Upload Scanning**: Snap a receipt directly with your phone's rear camera (**Take Photo**, `capture="environment"`) or upload `JPG`, `PNG`, `WebP`, or `HEIC` photos. Uses `/api/scan-receipt` (Vercel serverless endpoint with `GEMINI_API_KEY` or `OPENAI_API_KEY` kept strictly on the server) and falls back automatically to lazy-loaded client-side OCR when running offline or on static hosts.
 - **Interactive Bounding-Box Sync**: Hovering or tapping any line item highlights its bounding box on the receipt image and vice versa; includes 3 instant thermal-receipt demo presets (*Friday Dinner*, *Airbnb Groceries*, *Coffee & Pastry*).
 - **Centavo-Exact Largest Remainder Split Engine (`src/engine/splitCalculator.ts`)**: Pure TypeScript integer-centavo calculator distributing shared dishes, proportional discounts, tax, and tip via the **Largest Remainder Method** so friend shares always sum to the exact receipt grand total down to `₱0.01`.
 - **Private Per-User History (`src/services/storageService.ts`)**: Each user's **History & Trends** starts clean and stays strictly private to their own browser's `localStorage`, with JSON **Export / Import** backup, **Clear All**, and an optional **Load Sample History (Demo)** button.

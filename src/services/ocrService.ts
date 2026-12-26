@@ -21,21 +21,32 @@ export interface ParsedReceiptResult {
   discountCents: number;
 }
 
-export const MAX_RECEIPT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const MAX_RECEIPT_FILE_BYTES = 25 * 1024 * 1024; // 25 MB for modern phone camera photos
 export const ALLOWED_RECEIPT_MIME_TYPES = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
+  'image/heic',
+  'image/heif',
 ]);
+
+const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif)$/i;
 
 export function validateReceiptImageFile(file: {
   type: string;
   size: number;
+  name?: string;
 }): { ok: true } | { ok: false; reason: string } {
-  if (!ALLOWED_RECEIPT_MIME_TYPES.has(file.type.toLowerCase())) {
+  const mime = file.type.trim().toLowerCase();
+  const hasAllowedMime = mime ? ALLOWED_RECEIPT_MIME_TYPES.has(mime) : false;
+  const hasAllowedExt =
+    !mime && typeof file.name === 'string' && ALLOWED_IMAGE_EXT_RE.test(file.name.trim());
+
+  if (!hasAllowedMime && !hasAllowedExt) {
     return {
       ok: false,
-      reason: 'Unsupported file type. Upload a JPG, PNG, or WebP receipt image.',
+      reason: 'Unsupported file type. Take or upload a JPG, PNG, WebP, or HEIC receipt photo.',
     };
   }
   if (file.size <= 0) {
@@ -44,7 +55,7 @@ export function validateReceiptImageFile(file: {
   if (file.size > MAX_RECEIPT_FILE_BYTES) {
     return {
       ok: false,
-      reason: 'Receipt image exceeds the 15 MB size limit.',
+      reason: 'Receipt photo exceeds the 25 MB size limit.',
     };
   }
   return { ok: true };
@@ -389,7 +400,12 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Failed to decode receipt image.'));
+    img.onerror = () =>
+      reject(
+        new Error(
+          'Could not decode this photo format. Try taking a JPG or PNG photo.'
+        )
+      );
     img.src = src;
   });
 }

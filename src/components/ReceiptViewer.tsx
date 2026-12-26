@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Eye,
   EyeOff,
   Loader2,
@@ -22,6 +23,7 @@ interface ReceiptViewerProps {
   onHoverItem: (itemId: string | null) => void;
   onSelectItemFromReceipt: (itemId: string) => void;
   onUploadFile: (file: File) => void;
+  onTakePhoto?: () => void;
   isScanning: boolean;
   scanProgress: number;
   scanStatus: string;
@@ -35,6 +37,7 @@ export function ReceiptViewer({
   onHoverItem,
   onSelectItemFromReceipt,
   onUploadFile,
+  onTakePhoto,
   isScanning,
   scanProgress,
   scanStatus,
@@ -79,6 +82,18 @@ export function ReceiptViewer({
         </div>
 
         <div className="flex items-center gap-1">
+          {onTakePhoto && (
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={onTakePhoto}
+              className="btn-tactile inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              title="Take receipt photo"
+            >
+              <Camera className="h-3.5 w-3.5 text-slate-600" />
+              <span className="hidden sm:inline">Photo</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowBoxes((v) => !v)}
