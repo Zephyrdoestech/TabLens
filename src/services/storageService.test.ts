@@ -1,14 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_VISION_SETTINGS,
   clearAllHistory,
-  clearVisionApiKey,
   exportHistoryJson,
   importHistoryJson,
   loadHistory,
   loadSampleHistory,
-  loadVisionSettings,
-  saveVisionSettings,
 } from './storageService';
 
 describe('storageService', () => {
@@ -26,15 +22,11 @@ describe('storageService', () => {
     });
   });
 
-  it('starts new individual users with empty private history and defaults to builtin Vision', () => {
+  it('starts new individual users with empty private history', () => {
     expect(loadHistory()).toEqual([]);
-    expect(loadVisionSettings()).toEqual(DEFAULT_VISION_SETTINGS);
   });
 
   it('recovers gracefully from corrupted JSON in localStorage', () => {
-    window.localStorage.setItem('tablens_vision_settings_v1', '{bad json');
-    expect(loadVisionSettings()).toEqual(DEFAULT_VISION_SETTINGS);
-
     window.localStorage.setItem('tablens_receipt_history_v1', 'not-json');
     expect(loadHistory()).toEqual([]);
   });
@@ -51,17 +43,7 @@ describe('storageService', () => {
     expect(restored).toHaveLength(3);
   });
 
-  it('saves and clears Vision API key cleanly', () => {
-    saveVisionSettings({
-      provider: 'gemini',
-      apiKey: 'AIza-secret-test',
-      model: 'gemini-2.5-flash',
-    });
-    expect(loadVisionSettings().apiKey).toBe('AIza-secret-test');
-
-    const cleared = clearVisionApiKey();
-    expect(cleared.apiKey).toBe('');
-    expect(cleared.provider).toBe('builtin');
-    expect(loadVisionSettings().apiKey).toBe('');
+  it('throws on invalid backup JSON', () => {
+    expect(() => importHistoryJson('{"invalid":true}')).toThrow();
   });
 });

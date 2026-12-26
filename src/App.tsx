@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import {
   AVAILABLE_COLOR_KEYS,
@@ -10,32 +10,27 @@ import {
   formatCents,
   formatSettlementForChat,
 } from './engine/splitCalculator';
-import { scanReceiptWithVisionAI } from './services/ocrService';
+import { scanReceipt } from './services/ocrService';
 import {
   clearAllHistory,
-  clearVisionApiKey,
   deleteHistoryRecord,
   importHistoryJson,
   loadHistory,
   loadSampleHistory,
-  loadVisionSettings,
   saveReceiptToHistory,
-  saveVisionSettings,
 } from './services/storageService';
 import type {
   ExpenseCategory,
   Friend,
-  LineItem,
   ReceiptData,
+  ReceiptItem,
   SavedReceiptRecord,
-  VisionSettings,
 } from './types/receipt';
 import { Header, type AppView } from './components/Header';
 import { ReceiptViewer } from './components/ReceiptViewer';
 import { ItemAssigner } from './components/ItemAssigner';
 import { SettlementAndCharts } from './components/SettlementAndCharts';
 import { HistoryTrends } from './components/HistoryTrends';
-import { SettingsModal } from './components/SettingsModal';
 
 type MobileTab = 'receipt' | 'split' | 'breakdown';
 
@@ -58,18 +53,19 @@ export function App() {
   const [scanStatus, setScanStatus] = useState('');
 
   const [history, setHistory] = useState<SavedReceiptRecord[]>(() => loadHistory());
-  const [visionSettings, setVisionSettings] = useState<VisionSettings>(() =>
-    loadVisionSettings()
-  );
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'info' } | null>(
     null
   );
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast({ message, tone });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
     }, 3200);
   };
 
@@ -104,28 +100,20 @@ export function App() {
     setMobileTab('receipt');
 
     try {
-      const { receipt: scanned, fallbackReason } = await scanReceiptWithVisionAI(
-        file,
-        visionSettings,
-        (pct, status) => {
-          setScanProgress(pct);
-          setScanStatus(status);
-        }
-      );
+      const scanned = await scanReceipt(file, (pct, status) => {
+        setScanProgress(pct);
+        setScanStatus(status);
+      });
       setReceipt(scanned);
       setSelectedItemIds([]);
       setHoveredItemId(null);
       setFocusedItemId(null);
 
-      if (fallbackReason) {
-        showToast(fallbackReason, 'info');
-      } else {
-        showToast(
-          `Extracted ${scanned.items.length} item${
-            scanned.items.length === 1 ? '' : 's'
-          } from ${scanned.merchantName}`
-        );
-      }
+      showToast(
+        `Extracted ${scanned.items.length} item${
+          scanned.items.length === 1 ? '' : 's'
+        } from ${scanned.merchantName}`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to scan receipt image';
       showToast(msg, 'info');
@@ -198,7 +186,7 @@ export function App() {
     showToast('Split remaining items equally across all friends');
   };
 
-  const handleUpdateItem = (itemId: string, patch: Partial<LineItem>) => {
+  const handleUpdateItem = (itemId: string, patch: Partial<ReceiptItem>) => {
     setReceipt((prev) => ({
       ...prev,
       items: prev.items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
@@ -215,12 +203,12 @@ export function App() {
 
   const handleAddMissedItem = (): string => {
     const newId = `manual-${Date.now().toString(36)}`;
-    const newItem: LineItem = {
+    const newItem: ReceiptItem = {
       id: newId,
       name: 'Missed Item',
       quantity: 1,
-      unitPriceCents: 25000,
-      totalPriceCents: 25000,
+      unitPriceCents: 1000,
+      totalPriceCents: 1000,
       category: 'Food',
       confidence: 1,
       assignedFriendIds: [],
@@ -325,8 +313,6 @@ export function App() {
         onSelectPreset={handleSelectPreset}
         onUploadFile={handleUploadFile}
         onSaveToHistory={handleSaveToHistory}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        visionSettings={visionSettings}
         historyCount={history.length}
         isScanning={isScanning}
       />
@@ -426,7 +412,6 @@ export function App() {
                   onAddFriend={handleAddFriend}
                   onRemoveFriend={handleRemoveFriend}
                   onChangePaidBy={setPaidByFriendId}
-                  onOpenSettings={() => setIsSettingsOpen(true)}
                 />
               </div>
 
@@ -491,29 +476,17 @@ export function App() {
             showToast('Cleared personal receipt history', 'info');
           }}
           onImportHistory={(rawJson) => {
-            const next = importHistoryJson(rawJson);
-            setHistory(next);
-            showToast(`Imported backup (${next.length} total saved)`);
+            try {
+              const next = importHistoryJson(rawJson);
+              setHistory(next);
+              showToast(`Imported backup (${next.length} total saved)`);
+            } catch {
+              showToast('Invalid TabLens backup file', 'info');
+            }
           }}
           onNotify={(msg) => showToast(msg)}
         />
       )}
-
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        settings={visionSettings}
-        onSave={(next) => {
-          setVisionSettings(next);
-          saveVisionSettings(next);
-          showToast('Saved OCR & Vision AI settings');
-        }}
-        onClearApiKey={() => {
-          const cleared = clearVisionApiKey();
-          setVisionSettings(cleared);
-          showToast('Cleared personal API key — using Built-in AI Vision', 'info');
-        }}
-        onClose={() => setIsSettingsOpen(false)}
-      />
 
       {/* Toast Notification */}
       {toast && (

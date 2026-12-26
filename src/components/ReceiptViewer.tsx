@@ -11,7 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { Friend, LineItem, ReceiptData } from '../types/receipt';
-import { FRIEND_COLOR_PALETTE } from '../data/demoReceipts';
+import { FRIEND_COLOR_PALETTE } from '../data/demoPresets';
 import { formatCents } from '../engine/splitCalculator';
 
 interface ReceiptViewerProps {

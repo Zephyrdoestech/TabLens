@@ -1,13 +1,13 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Calendar,
   Check,
   Copy,
   Download,
+  FileText,
   Lock,
   Receipt,
-  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -55,7 +55,7 @@ export function HistoryTrends({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const summary = computeHistoryTrends(records);
+  const summary = useMemo(() => computeHistoryTrends(records), [records]);
 
   const handleCopyRecord = async (rec: SavedReceiptRecord) => {
     const split = calculateSplit({
@@ -91,7 +91,7 @@ export function HistoryTrends({
     a.href = url;
     a.download = `tablens-history-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('Exported personal receipt backup');
   };
 
@@ -352,7 +352,7 @@ export function HistoryTrends({
               onClick={onLoadSampleHistory}
               className="btn-tactile mt-4 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+              <FileText className="h-3.5 w-3.5 text-slate-600" />
               <span>Load Sample History (Demo)</span>
             </button>
           </div>

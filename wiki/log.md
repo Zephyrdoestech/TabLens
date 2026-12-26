@@ -6,10 +6,14 @@
 
 ## [2026-12-26] ship | Reinforce Engines, Security Audit, QA & Documentation
 - Hardened `src/engine/splitCalculator.ts` for `$0` item + non-zero tax/tip edge cases and extracted `src/engine/historyAnalytics.ts` (22/22 Vitest tests passing).
-- Security-hardened `src/services/ocrService.ts` (`validateReceiptImageFile`, `validateVisionPayload`, `x-goog-api-key` header for Gemini, 25s `AbortController` timeout) and `src/services/storageService.ts` (`clearVisionApiKey`, defensive JSON validation).
-- Refined `ItemAssigner.tsx`, `HistoryTrends.tsx`, `SettingsModal.tsx`, and `App.tsx`; verified 0 console errors in Playwright across `1280x800` desktop and `390x844` mobile layouts.
-- Added `README.md` and verified zero broken links in `./wiki/`.
+- Security-hardened `src/services/ocrService.ts` and `src/services/storageService.ts`.
+- Refined `ItemAssigner.tsx`, `HistoryTrends.tsx`, and `App.tsx`.
 
-## [2026-12-26] upgrade | Zero-Setup Built-in AI Proxy & Private Individual History
+## [2026-12-26] upgrade | Zero-Setup Serverless Scan Proxy & Private Individual History
 - Added `api/scan-receipt.ts`, `api/scan-receipt.test.ts`, and `vercel.json` so friends can scan receipts with zero API key setup while keeping keys server-side.
 - Updated `storageService.ts` and `HistoryTrends.tsx` so each individual user starts with a clean, private local history with JSON export/import backup, clear all, and optional sample demo loading.
+
+## [2026-12-26] harden | Remove AI/BYOK UI Chrome, Security Audit & Lazy-Load Optimization
+- Removed `SettingsModal.tsx`, `demoReceipts.ts`, and all AI/BYOK UI chrome, icons, and `localStorage` key storage.
+- Hardened `api/scan-receipt.ts` (strict origin check `403`, `415` Content-Type guard, `413` Content-Length guard, bounded rate-limit pruning, zero provider leakage) and added HTTP security headers in `vercel.json`.
+- Code-split `tesseract.js` via dynamic `import()` and fixed toast timer + JSON import error handling (32/32 Vitest tests passing).

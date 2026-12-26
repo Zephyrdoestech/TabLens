@@ -30,18 +30,59 @@ describe('api/scan-receipt', () => {
     expect(res.status).toBe(503);
   });
 
+  it('rejects disallowed cross-origin requests with 403', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        origin: 'https://evil-site.example',
+      },
+      body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(403);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('rejects non-JSON Content-Type with 415', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', 'x-real-ip': '1.1.1.1' },
+      body: 'not-json',
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(415);
+  });
+
+  it('rejects oversized Content-Length before parsing with 413', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const req = new Request('https://example.com/api/scan-receipt', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': '10000000',
+        'x-real-ip': '2.2.2.2',
+      },
+      body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(413);
+  });
+
   it('rejects invalid image formats with 400', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     const req = new Request('https://example.com/api/scan-receipt', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '1.2.3.4' },
+      headers: { 'Content-Type': 'application/json', 'x-real-ip': '1.2.3.4' },
       body: JSON.stringify({ imageDataUrl: 'data:application/pdf;base64,AAAA' }),
     });
     const res = await POST(req);
     expect(res.status).toBe(400);
   });
 
-  it('calls Gemini via x-goog-api-key header and returns structured JSON', async () => {
+  it('calls Gemini via x-goog-api-key header on same-origin and omits internal provider name', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
 
     const fetchMock = vi.fn().mockResolvedValue(
@@ -82,17 +123,23 @@ describe('api/scan-receipt', () => {
 
     const req = new Request('https://example.com/api/scan-receipt', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '5.6.7.8' },
+      headers: {
+        'Content-Type': 'application/json',
+        origin: 'https://example.com',
+        'x-real-ip': '5.6.7.8',
+      },
       body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
     });
 
     const res = await POST(req);
     expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://example.com');
+
     const body = (await res.json()) as {
-      provider: string;
+      provider?: string;
       payload: { merchantName: string; items: Array<{ name: string }> };
     };
-    expect(body.provider).toBe('gemini');
+    expect(body.provider).toBeUndefined();
     expect(body.payload.merchantName).toBe('Islandphoto Center, Inc.');
     expect(body.payload.items).toHaveLength(1);
 
@@ -124,7 +171,7 @@ describe('api/scan-receipt', () => {
       const res = await POST(
         new Request('https://example.com/api/scan-receipt', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+          headers: { 'Content-Type': 'application/json', 'x-real-ip': '9.9.9.9' },
           body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
         })
       );
@@ -134,7 +181,7 @@ describe('api/scan-receipt', () => {
     const blocked = await POST(
       new Request('https://example.com/api/scan-receipt', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '9.9.9.9' },
+        headers: { 'Content-Type': 'application/json', 'x-real-ip': '9.9.9.9' },
         body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
       })
     );

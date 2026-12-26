@@ -19,7 +19,7 @@ import {
   formatSettlementForChat,
   type SplitResult,
 } from '../engine/splitCalculator';
-import { FRIEND_COLOR_PALETTE } from '../data/demoReceipts';
+import { FRIEND_COLOR_PALETTE } from '../data/demoPresets';
 
 interface SettlementAndChartsProps {
   receipt: ReceiptData;

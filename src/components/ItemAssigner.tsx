@@ -4,7 +4,6 @@ import {
   Check,
   Edit3,
   Plus,
-  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -42,7 +41,6 @@ interface ItemAssignerProps {
   onAddFriend: (name: string) => void;
   onRemoveFriend: (friendId: string) => void;
   onChangePaidBy: (friendId: string) => void;
-  onOpenSettings: () => void;
 }
 
 const CATEGORIES: ItemCategory[] = ['Food', 'Drinks', 'Groceries', 'Other'];
@@ -76,7 +74,6 @@ export function ItemAssigner({
   onAddFriend,
   onRemoveFriend,
   onChangePaidBy,
-  onOpenSettings,
 }: ItemAssignerProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -323,7 +320,7 @@ export function ItemAssigner({
               onClick={onSplitRemainingEqually}
               className="btn-tactile inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              <Sparkles className="h-3 w-3" />
+              <Users className="h-3 w-3" />
               <span>Split Remaining Equally</span>
             </button>
           )}
@@ -334,19 +331,17 @@ export function ItemAssigner({
       <div className="studio-scroll flex-1 divide-y divide-slate-100 overflow-y-auto">
         {receipt.items.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-6 text-center">
-            {receipt.ocrSource === 'tesseract' ? (
+            {receipt.ocrSource === 'scan' ? (
               <div className="w-full max-w-sm rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-left">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div>
                     <p className="text-xs font-bold text-slate-900">
-                      No printed line items detected
+                      Couldn&apos;t read items from this photo
                     </p>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                      Local Tesseract OCR works best on crisp printed receipts. Handwritten
-                      invoices, ruled table grids, or low-res photos need{' '}
-                      <strong>AI Vision Mode</strong> (Gemini or OpenAI), or you can add items
-                      manually while viewing the image.
+                      Glare, creases, or handwriting can make a receipt hard to scan. Try a
+                      clearer photo or add items manually while viewing your receipt.
                     </p>
                   </div>
                 </div>
@@ -354,16 +349,8 @@ export function ItemAssigner({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={onOpenSettings}
-                    className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Enable AI Vision Mode</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={handleAddMissed}
-                    className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Add Item Manually</span>
@@ -373,7 +360,7 @@ export function ItemAssigner({
                 {receipt.rawOcrText !== undefined && (
                   <details className="mt-3 border-t border-amber-200/70 pt-2">
                     <summary className="cursor-pointer text-[11px] font-medium text-amber-900 hover:underline">
-                      View raw OCR text
+                      View raw scan text
                     </summary>
                     <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap rounded-md bg-white/90 p-2 font-mono text-[10px] text-slate-600">
                       {receipt.rawOcrText.trim() || '(no readable text detected)'}

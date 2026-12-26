@@ -3,12 +3,9 @@ import {
   BarChart3,
   BookmarkCheck,
   Receipt,
-  Settings,
-  Sparkles,
   Upload,
 } from 'lucide-react';
-import { DEMO_PRESET_METAS } from '../data/demoReceipts';
-import type { VisionSettings } from '../types/receipt';
+import { DEMO_PRESET_METAS } from '../data/demoPresets';
 
 export type AppView = 'studio' | 'history';
 
@@ -19,8 +16,6 @@ interface HeaderProps {
   onSelectPreset: (presetId: string) => void;
   onUploadFile: (file: File) => void;
   onSaveToHistory: () => void;
-  onOpenSettings: () => void;
-  visionSettings: VisionSettings;
   historyCount: number;
   isScanning: boolean;
 }
@@ -32,21 +27,10 @@ export function Header({
   onSelectPreset,
   onUploadFile,
   onSaveToHistory,
-  onOpenSettings,
-  visionSettings,
   historyCount,
   isScanning,
 }: HeaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const engineLabel =
-    visionSettings.provider === 'builtin'
-      ? 'AI Vision'
-      : visionSettings.provider === 'openai' && visionSettings.apiKey.trim()
-        ? 'OpenAI AI'
-        : visionSettings.provider === 'gemini' && visionSettings.apiKey.trim()
-          ? 'Gemini AI'
-          : 'Tesseract';
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
@@ -62,7 +46,7 @@ export function Header({
                 TabLens
               </span>
               <span className="ml-2 hidden rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 2xl:inline-block">
-                Penny-Exact Split
+                Centavo-Exact Split
               </span>
             </div>
           </div>
@@ -93,7 +77,9 @@ export function Header({
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-              <span>History<span className="hidden sm:inline"> & Trends</span></span>
+              <span>
+                History<span className="hidden sm:inline"> & Trends</span>
+              </span>
               <span className="rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[11px] font-semibold text-slate-700">
                 {historyCount}
               </span>
@@ -101,7 +87,7 @@ export function Header({
           </nav>
         </div>
 
-        {/* Demo Presets (visible on lg+) */}
+        {/* Demo Presets (visible on xl+) */}
         {activeView === 'studio' && (
           <div className="hidden items-center gap-1.5 xl:flex">
             <span className="mr-1 text-xs font-medium text-slate-400">Demos:</span>
@@ -162,20 +148,6 @@ export function Header({
               <span className="hidden sm:inline">Save</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50"
-            title="OCR & Vision AI Settings"
-          >
-            {engineLabel !== 'Tesseract' ? (
-              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-            ) : (
-              <Settings className="h-3.5 w-3.5 text-slate-500" />
-            )}
-            <span className="hidden md:inline">{engineLabel}</span>
-          </button>
         </div>
       </div>
 

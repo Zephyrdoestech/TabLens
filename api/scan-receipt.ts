@@ -20,8 +20,10 @@ const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwri
 For bbox, estimate normalized 0..1 coordinates on the image for each item row. Return ONLY valid JSON without markdown fences.`;
 
 const MAX_IMAGE_DATA_URL_LENGTH = 8_000_000;
+const MAX_CONTENT_LENGTH_BYTES = 9_000_000;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
+const RATE_LIMIT_PRUNE_THRESHOLD = 500;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 const rateLimitBuckets = new Map<string, number[]>();
@@ -30,39 +32,90 @@ export function resetRateLimitBuckets(): void {
   rateLimitBuckets.clear();
 }
 
-function getCorsHeaders(request: Request): Record<string, string> {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN?.trim();
+function getAllowedOrigin(request: Request): { allowed: boolean; originHeader: string | null } {
   const requestOrigin = request.headers.get('origin');
-  const originHeader = allowedOrigin
-    ? allowedOrigin === '*' || allowedOrigin === requestOrigin
-      ? requestOrigin || '*'
-      : allowedOrigin
-    : requestOrigin || '*';
+  if (!requestOrigin) {
+    return { allowed: true, originHeader: null };
+  }
 
-  return {
-    'Access-Control-Allow-Origin': originHeader,
+  let selfOrigin: string | null = null;
+  try {
+    selfOrigin = new URL(request.url).origin;
+  } catch {
+    selfOrigin = null;
+  }
+
+  if (selfOrigin && requestOrigin === selfOrigin) {
+    return { allowed: true, originHeader: requestOrigin };
+  }
+
+  const configured = (process.env.ALLOWED_ORIGIN ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (configured.includes(requestOrigin)) {
+    return { allowed: true, originHeader: requestOrigin };
+  }
+
+  return { allowed: false, originHeader: null };
+}
+
+function buildSecurityHeaders(originHeader: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': 'no-store',
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
   };
+  if (originHeader) {
+    headers['Access-Control-Allow-Origin'] = originHeader;
+  }
+  return headers;
 }
 
 function jsonResponse(
   body: unknown,
   status: number,
-  corsHeaders: Record<string, string>
+  headers: Record<string, string>
 ): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json',
-      ...corsHeaders,
+      ...headers,
     },
   });
 }
 
+function getClientIp(request: Request): string {
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+
+  const vercelFwd = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
+  if (vercelFwd) return vercelFwd;
+
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  if (forwarded) return forwarded;
+
+  return 'unknown';
+}
+
 function isRateLimited(ip: string, now = Date.now()): boolean {
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
+
+  if (rateLimitBuckets.size > RATE_LIMIT_PRUNE_THRESHOLD) {
+    for (const [key, timestamps] of rateLimitBuckets.entries()) {
+      const active = timestamps.filter((ts) => ts > cutoff);
+      if (active.length === 0) {
+        rateLimitBuckets.delete(key);
+      } else {
+        rateLimitBuckets.set(key, active);
+      }
+    }
+  }
+
   const recent = (rateLimitBuckets.get(ip) ?? []).filter((ts) => ts > cutoff);
   if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
     rateLimitBuckets.set(ip, recent);
@@ -74,57 +127,85 @@ function isRateLimited(ip: string, now = Date.now()): boolean {
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
-  return new Response(null, { status: 204, headers: getCorsHeaders(request) });
+  const { allowed, originHeader } = getAllowedOrigin(request);
+  const headers = buildSecurityHeaders(originHeader);
+  if (!allowed) {
+    return new Response(null, { status: 403, headers });
+  }
+  return new Response(null, { status: 204, headers });
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const cors = getCorsHeaders(request);
+  const { allowed, originHeader } = getAllowedOrigin(request);
+  const secHeaders = buildSecurityHeaders(originHeader);
+
+  if (!allowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, 403, secHeaders);
+  }
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   if (!geminiKey && !openaiKey) {
     return jsonResponse(
-      { error: 'Built-in AI Vision is not configured on this server yet.' },
+      { error: 'Receipt scanner service is not configured.' },
       503,
-      cors
+      secHeaders
     );
   }
 
-  const forwarded = request.headers.get('x-forwarded-for');
-  const clientIp = forwarded?.split(',')[0]?.trim() || 'unknown';
+  const clientIp = getClientIp(request);
   if (isRateLimited(clientIp)) {
     return jsonResponse(
-      { error: 'Rate limit exceeded. Please wait a few minutes and try again.' },
+      { error: 'Too many scan requests. Please wait a few minutes and try again.' },
       429,
-      cors
+      secHeaders
     );
+  }
+
+  const contentType = request.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return jsonResponse(
+      { error: 'Content-Type must be application/json.' },
+      415,
+      secHeaders
+    );
+  }
+
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const contentLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(contentLength) && contentLength > MAX_CONTENT_LENGTH_BYTES) {
+      return jsonResponse({ error: 'Receipt image payload too large.' }, 413, secHeaders);
+    }
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request body.' }, 400, cors);
+    return jsonResponse({ error: 'Invalid JSON request body.' }, 400, secHeaders);
   }
 
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return jsonResponse({ error: 'Invalid request payload.' }, 400, cors);
+    return jsonResponse({ error: 'Invalid request payload.' }, 400, secHeaders);
   }
 
   const imageDataUrl = (body as Record<string, unknown>).imageDataUrl;
   if (typeof imageDataUrl !== 'string') {
-    return jsonResponse({ error: 'Missing imageDataUrl.' }, 400, cors);
+    return jsonResponse({ error: 'Missing imageDataUrl.' }, 400, secHeaders);
   }
   if (imageDataUrl.length > MAX_IMAGE_DATA_URL_LENGTH) {
-    return jsonResponse({ error: 'Receipt image payload too large.' }, 413, cors);
+    return jsonResponse({ error: 'Receipt image payload too large.' }, 413, secHeaders);
   }
 
-  const match = imageDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  const match = imageDataUrl.match(
+    /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i
+  );
   if (!match) {
     return jsonResponse(
       { error: 'Unsupported image format. Use JPG, PNG, or WebP.' },
       400,
-      cors
+      secHeaders
     );
   }
 
@@ -136,10 +217,8 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     let rawJsonText = '';
-    let usedProvider: 'gemini' | 'openai' = 'gemini';
 
     if (geminiKey) {
-      usedProvider = 'gemini';
       const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -171,9 +250,9 @@ export async function POST(request: Request): Promise<Response> {
 
       if (!res.ok) {
         return jsonResponse(
-          { error: `Vision provider error (${res.status}).` },
+          { error: 'Unable to scan receipt right now.' },
           502,
-          cors
+          secHeaders
         );
       }
 
@@ -182,7 +261,6 @@ export async function POST(request: Request): Promise<Response> {
       };
       rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     } else if (openaiKey) {
-      usedProvider = 'openai';
       const model = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -210,9 +288,9 @@ export async function POST(request: Request): Promise<Response> {
 
       if (!res.ok) {
         return jsonResponse(
-          { error: `Vision provider error (${res.status}).` },
+          { error: 'Unable to scan receipt right now.' },
           502,
-          cors
+          secHeaders
         );
       }
 
@@ -229,13 +307,17 @@ export async function POST(request: Request): Promise<Response> {
       .trim();
     const payload = JSON.parse(cleaned);
 
-    return jsonResponse({ payload, provider: usedProvider }, 200, cors);
+    return jsonResponse({ payload }, 200, secHeaders);
   } catch (err) {
     const isTimeout = err instanceof DOMException && err.name === 'AbortError';
     return jsonResponse(
-      { error: isTimeout ? 'Vision request timed out.' : 'Failed to parse receipt.' },
+      {
+        error: isTimeout
+          ? 'Receipt scan timed out. Please try again.'
+          : 'Unable to scan receipt right now.',
+      },
       isTimeout ? 504 : 502,
-      cors
+      secHeaders
     );
   } finally {
     clearTimeout(timeoutId);

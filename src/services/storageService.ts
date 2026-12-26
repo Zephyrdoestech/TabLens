@@ -1,14 +1,7 @@
-import type { SavedReceiptRecord, VisionSettings } from '../types/receipt';
+import type { SavedReceiptRecord } from '../types/receipt';
 import { createSeedHistoryRecords } from '../data/demoPresets';
 
 const HISTORY_KEY = 'tablens_receipt_history_v1';
-const SETTINGS_KEY = 'tablens_vision_settings_v1';
-
-export const DEFAULT_VISION_SETTINGS: VisionSettings = {
-  provider: 'builtin',
-  apiKey: '',
-  model: 'gpt-4o-mini',
-};
 
 function isValidHistoryRecord(val: unknown): val is SavedReceiptRecord {
   if (!val || typeof val !== 'object') return false;
@@ -128,47 +121,4 @@ export function importHistoryJson(rawJson: string): SavedReceiptRecord[] {
     // Ignore storage quota errors gracefully
   }
   return next;
-}
-
-export function loadVisionSettings(): VisionSettings {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_VISION_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<VisionSettings>;
-    return {
-      provider:
-        parsed.provider === 'openai' ||
-        parsed.provider === 'gemini' ||
-        parsed.provider === 'tesseract' ||
-        parsed.provider === 'builtin'
-          ? parsed.provider
-          : 'builtin',
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      model:
-        typeof parsed.model === 'string' && parsed.model.trim()
-          ? parsed.model.trim()
-          : 'gpt-4o-mini',
-    };
-  } catch {
-    return DEFAULT_VISION_SETTINGS;
-  }
-}
-
-export function saveVisionSettings(settings: VisionSettings): void {
-  try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-}
-
-export function clearVisionApiKey(): VisionSettings {
-  const current = loadVisionSettings();
-  const cleared: VisionSettings = {
-    ...current,
-    provider: 'builtin',
-    apiKey: '',
-  };
-  saveVisionSettings(cleared);
-  return cleared;
 }

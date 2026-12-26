@@ -1,10 +1,8 @@
-import { createWorker } from 'tesseract.js';
 import type {
   BoundingBox,
   ItemCategory,
   ReceiptData,
   ReceiptItem,
-  VisionSettings,
 } from '../types/receipt';
 import { dollarsToCents } from '../engine/splitCalculator';
 
@@ -483,7 +481,8 @@ export async function scanReceiptWithTesseract(
   onProgress?.(15, 'Enhancing image contrast & resolution…');
   const preprocessed = preprocessImageForOcr(img);
 
-  onProgress?.(25, 'Initializing Tesseract OCR…');
+  onProgress?.(25, 'Preparing local reader…');
+  const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, {
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
@@ -567,7 +566,7 @@ export async function scanReceiptWithTesseract(
       taxCents: parsed.taxCents,
       tipCents: parsed.tipCents,
       discountCents: parsed.discountCents,
-      ocrSource: 'tesseract',
+      ocrSource: 'scan',
       rawOcrText: dataAny.text,
     };
   } finally {
@@ -677,27 +676,6 @@ export function validateVisionPayload(raw: unknown): {
   };
 }
 
-const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwritten items, quantities, prices without .00 decimals, and Philippine BIR VAT invoices) into strict JSON with this exact shape (all monetary values as plain numbers in Philippine Pesos / PHP):
-{
-  "merchantName": "string",
-  "date": "YYYY-MM-DD",
-  "tax": 0.00,
-  "tip": 0.00,
-  "discount": 0.00,
-  "items": [
-    {
-      "name": "string",
-      "quantity": 1,
-      "unitPrice": 0.00,
-      "totalPrice": 0.00,
-      "category": "Food" | "Drinks" | "Groceries" | "Other",
-      "confidence": 0.95,
-      "bbox": { "x": 0.1, "y": 0.3, "width": 0.8, "height": 0.05 }
-    }
-  ]
-}
-For bbox, estimate normalized 0..1 coordinates on the image for each item row. Return ONLY valid JSON without markdown fences.`;
-
 function compressImageForProxy(img: HTMLImageElement): string {
   const natW = img.naturalWidth || img.width || 800;
   const natH = img.naturalHeight || img.height || 1200;
@@ -716,197 +694,69 @@ function compressImageForProxy(img: HTMLImageElement): string {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-const VISION_TIMEOUT_MS = 28_000;
+const SCAN_TIMEOUT_MS = 28_000;
 
 /**
- * Runs Built-in Server Proxy, BYOK OpenAI, or BYOK Gemini Vision extraction,
- * falling back gracefully to client-side Tesseract.js on missing keys, timeouts, or errors.
+ * Scans an uploaded receipt image via the server proxy, falling back silently
+ * to lazy-loaded client-side OCR when the server endpoint is unavailable.
  */
-export async function scanReceiptWithVisionAI(
+export async function scanReceipt(
   file: File,
-  settings: VisionSettings,
   onProgress?: (pct: number, status: string) => void
-): Promise<{ receipt: ReceiptData; fallbackReason?: string }> {
+): Promise<ReceiptData> {
   const fileCheck = validateReceiptImageFile(file);
   if (!fileCheck.ok) {
     throw new Error(fileCheck.reason);
   }
 
-  if (settings.provider === 'tesseract') {
-    const receipt = await scanReceiptWithTesseract(file, onProgress);
-    return { receipt };
-  }
-
-  if (
-    (settings.provider === 'openai' || settings.provider === 'gemini') &&
-    !settings.apiKey.trim()
-  ) {
-    const receipt = await scanReceiptWithTesseract(file, onProgress);
-    return {
-      receipt,
-      fallbackReason: 'No personal API key set — parsed locally with Tesseract.js',
-    };
-  }
-
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), VISION_TIMEOUT_MS);
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
 
   try {
-    const providerLabel =
-      settings.provider === 'builtin'
-        ? 'Built-in AI Vision'
-        : settings.provider === 'openai'
-          ? 'OpenAI Vision'
-          : 'Gemini Vision';
-    onProgress?.(15, `Preparing image for ${providerLabel}…`);
+    onProgress?.(15, 'Preparing receipt…');
     const imageDataUrl = await readFileAsDataUrl(file);
     const img = await loadImageElement(imageDataUrl);
     const imageWidth = img.naturalWidth || img.width || 800;
     const imageHeight = img.naturalHeight || img.height || 1200;
 
-    let rawJsonText = '';
-    let parsedPayload: unknown = null;
+    onProgress?.(45, 'Reading receipt…');
+    const compressed = compressImageForProxy(img);
+    const endpoint =
+      (import.meta.env?.VITE_SCAN_API_URL as string | undefined)?.trim() ||
+      '/api/scan-receipt';
 
-    if (settings.provider === 'builtin') {
-      onProgress?.(45, 'Analyzing receipt with Built-in AI Vision…');
-      const compressed = compressImageForProxy(img);
-      const proxyUrl =
-        (import.meta.env?.VITE_VISION_PROXY_URL as string | undefined)?.trim() ||
-        '/api/scan-receipt';
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl: compressed }),
+    });
 
-      const res = await fetch(proxyUrl, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageDataUrl: compressed }),
-      });
-
-      if (!res.ok) {
-        let errMsg = `Proxy status ${res.status}`;
-        try {
-          const errJson = (await res.json()) as { error?: string };
-          if (errJson?.error) errMsg = errJson.error;
-        } catch {
-          // ignore
-        }
-        throw new Error(errMsg);
-      }
-
-      const data = (await res.json()) as { payload?: unknown };
-      parsedPayload = data?.payload;
-    } else if (settings.provider === 'openai') {
-      onProgress?.(45, 'Analyzing receipt with OpenAI Vision…');
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${settings.apiKey.trim()}`,
-        },
-        body: JSON.stringify({
-          model: settings.model || 'gpt-4o-mini',
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: VISION_SYSTEM_PROMPT },
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: 'Parse this receipt into structured JSON.' },
-                { type: 'image_url', image_url: { url: imageDataUrl } },
-              ],
-            },
-          ],
-          temperature: 0.1,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`OpenAI API status ${res.status}`);
-      }
-      const data = await res.json();
-      rawJsonText = data?.choices?.[0]?.message?.content ?? '';
-    } else {
-      onProgress?.(45, 'Analyzing receipt with Gemini Vision…');
-      const base64Match = imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
-      const mimeType = base64Match?.[1] ?? 'image/jpeg';
-      const base64Data = base64Match?.[2] ?? '';
-      const modelName = settings.model || 'gemini-2.5-flash';
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          modelName
-        )}:generateContent`,
-        {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': settings.apiKey.trim(),
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: VISION_SYSTEM_PROMPT },
-                  { inline_data: { mime_type: mimeType, data: base64Data } },
-                ],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        throw new Error(`Gemini API status ${res.status}`);
-      }
-      const data = await res.json();
-      rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    if (!res.ok) {
+      throw new Error(`Scan endpoint returned ${res.status}`);
     }
 
-    onProgress?.(85, 'Validating AI response…');
-    if (parsedPayload === null) {
-      const cleaned = rawJsonText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/```$/i, '')
-        .trim();
-      parsedPayload = JSON.parse(cleaned);
-    }
-    const validated = validateVisionPayload(parsedPayload);
+    onProgress?.(85, 'Extracting items & totals…');
+    const data = (await res.json()) as { payload?: unknown };
+    const validated = validateVisionPayload(data?.payload);
 
     onProgress?.(100, 'Complete');
     return {
-      receipt: {
-        id: `receipt-${Date.now()}`,
-        merchantName: validated.merchantName,
-        date: validated.date,
-        imageDataUrl,
-        imageWidth,
-        imageHeight,
-        items: validated.items,
-        taxCents: validated.taxCents,
-        tipCents: validated.tipCents,
-        discountCents: validated.discountCents,
-        ocrSource: settings.provider,
-      },
+      id: `receipt-${Date.now()}`,
+      merchantName: validated.merchantName,
+      date: validated.date,
+      imageDataUrl,
+      imageWidth,
+      imageHeight,
+      items: validated.items,
+      taxCents: validated.taxCents,
+      tipCents: validated.tipCents,
+      discountCents: validated.discountCents,
+      ocrSource: 'scan',
     };
-  } catch (err) {
-    const safeReason =
-      err instanceof DOMException && err.name === 'AbortError'
-        ? 'Request timed out'
-        : err instanceof Error
-          ? err.message
-          : 'Vision AI unavailable';
-    onProgress?.(20, 'Vision AI unavailable — falling back to Tesseract.js…');
-    const receipt = await scanReceiptWithTesseract(file, onProgress);
-    return {
-      receipt,
-      fallbackReason: `Vision AI fallback (${safeReason}) — parsed locally with Tesseract.js`,
-    };
+  } catch {
+    onProgress?.(20, 'Reading receipt locally…');
+    return scanReceiptWithTesseract(file, onProgress);
   } finally {
     globalThis.clearTimeout(timeoutId);
   }
