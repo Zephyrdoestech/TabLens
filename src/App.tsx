@@ -3,7 +3,8 @@ import { Check, Info } from 'lucide-react';
 import {
   AVAILABLE_COLOR_KEYS,
   DEFAULT_FRIENDS,
-  createDemoReceipt,
+  createBackGatersGroup,
+  createDemoReceiptForFriends,
 } from './data/demoPresets';
 import {
   calculateSplit,
@@ -17,11 +18,26 @@ import {
   importHistoryJson,
   loadHistory,
   loadSampleHistory,
+  replaceGroupHistory,
   saveReceiptToHistory,
 } from './services/storageService';
+import {
+  GUEST_SESSION_CODE,
+  fetchGroupCloudState,
+  isValidGroupCode,
+  loadActiveGroupCode,
+  loadSavedGroups,
+  mergeHistoryRecords,
+  normalizeGroupCode,
+  resolveOrCreateGroupForCode,
+  saveActiveGroupCode,
+  syncGroupCloudState,
+  upsertSavedGroup,
+} from './services/groupService';
 import type {
   ExpenseCategory,
   Friend,
+  FriendGroup,
   ReceiptData,
   ReceiptItem,
   SavedReceiptRecord,
@@ -31,18 +47,74 @@ import { ReceiptViewer } from './components/ReceiptViewer';
 import { ItemAssigner } from './components/ItemAssigner';
 import { SettlementAndCharts } from './components/SettlementAndCharts';
 import { HistoryTrends } from './components/HistoryTrends';
+import { GroupAccessGate } from './components/GroupAccessGate';
+import { GroupManagerModal } from './components/GroupManagerModal';
 
 type MobileTab = 'receipt' | 'split' | 'breakdown';
 
+function resolveInitialSession(): {
+  activeCode: string | null;
+  group: FriendGroup | null;
+} {
+  if (typeof window !== 'undefined') {
+    const urlCode = new URLSearchParams(window.location.search).get('code');
+    if (urlCode) {
+      const normalized = normalizeGroupCode(urlCode);
+      if (isValidGroupCode(normalized)) {
+        const group = resolveOrCreateGroupForCode(normalized);
+        saveActiveGroupCode(group.code);
+        try {
+          const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+        } catch {
+          // ignore
+        }
+        return { activeCode: group.code, group };
+      }
+    }
+  }
+
+  const savedCode = loadActiveGroupCode();
+  if (!savedCode) {
+    return { activeCode: null, group: null };
+  }
+  if (savedCode === GUEST_SESSION_CODE) {
+    return { activeCode: GUEST_SESSION_CODE, group: null };
+  }
+  const group = resolveOrCreateGroupForCode(savedCode);
+  return { activeCode: group.code, group };
+}
+
 export function App() {
+  const [initialSession] = useState(() => resolveInitialSession());
+  const [activeCode, setActiveCode] = useState<string | null>(
+    initialSession.activeCode
+  );
+  const [activeGroup, setActiveGroup] = useState<FriendGroup | null>(
+    initialSession.group
+  );
+  const [savedGroups, setSavedGroups] = useState<FriendGroup[]>(() =>
+    loadSavedGroups()
+  );
+  const [isGroupsModalOpen, setIsGroupsModalOpen] = useState(false);
+  const [cloudSyncState, setCloudSyncState] = useState<'synced' | 'local' | 'syncing'>(
+    'local'
+  );
+
+  const initialFriends = initialSession.group
+    ? initialSession.group.members
+    : [...DEFAULT_FRIENDS];
+
   const [activeView, setActiveView] = useState<AppView>('studio');
   const [mobileTab, setMobileTab] = useState<MobileTab>('split');
 
   const [receipt, setReceipt] = useState<ReceiptData>(() =>
-    createDemoReceipt('friday-dinner')
+    createDemoReceiptForFriends('friday-dinner', initialFriends)
   );
-  const [friends, setFriends] = useState<Friend[]>(() => [...DEFAULT_FRIENDS]);
-  const [paidByFriendId, setPaidByFriendId] = useState<string>(DEFAULT_FRIENDS[0].id);
+  const [friends, setFriends] = useState<Friend[]>(() => initialFriends);
+  const [paidByFriendId, setPaidByFriendId] = useState<string>(
+    initialFriends[0]?.id ?? DEFAULT_FRIENDS[0].id
+  );
 
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
@@ -53,7 +125,13 @@ export function App() {
   const [scanStatus, setScanStatus] = useState('');
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
 
-  const [history, setHistory] = useState<SavedReceiptRecord[]>(() => loadHistory());
+  const [history, setHistory] = useState<SavedReceiptRecord[]>(() =>
+    initialSession.activeCode === null
+      ? []
+      : loadHistory(
+          initialSession.group ? initialSession.group.code : undefined
+        )
+  );
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'info' } | null>(
     null
   );
@@ -92,6 +170,111 @@ export function App() {
     }, 3200);
   };
 
+  const syncWithCloudForGroup = async (
+    group: FriendGroup,
+    localHistory: SavedReceiptRecord[]
+  ) => {
+    setCloudSyncState('syncing');
+    const fetched = await fetchGroupCloudState(group.code);
+    if (!fetched || !fetched.cloudEnabled) {
+      setCloudSyncState('local');
+      return;
+    }
+
+    if (fetched.state) {
+      const mergedHistory = mergeHistoryRecords(localHistory, fetched.state.history);
+      const nextGroup: FriendGroup =
+        fetched.state.group && fetched.state.group.members.length > 0
+          ? {
+              ...group,
+              name: fetched.state.group.name || group.name,
+              members: fetched.state.group.members,
+              updatedAt: fetched.state.group.updatedAt || group.updatedAt,
+            }
+          : group;
+      replaceGroupHistory(mergedHistory, group.code);
+      setHistory(mergedHistory);
+      upsertSavedGroup(nextGroup);
+      setSavedGroups(loadSavedGroups());
+      setActiveGroup(nextGroup);
+      setFriends(nextGroup.members);
+      setPaidByFriendId((prev) =>
+        nextGroup.members.some((m) => m.id === prev)
+          ? prev
+          : (nextGroup.members[0]?.id ?? prev)
+      );
+    } else if (localHistory.length > 0 || group.members.length > 0) {
+      await syncGroupCloudState(group.code, group, localHistory);
+    }
+    setCloudSyncState('synced');
+  };
+
+  useEffect(() => {
+    if (!activeGroup) return;
+    const local = loadHistory(activeGroup.code);
+    void syncWithCloudForGroup(activeGroup, local);
+  }, [activeGroup?.code]);
+
+  const enterGroupSession = (group: FriendGroup) => {
+    saveActiveGroupCode(group.code);
+    upsertSavedGroup(group);
+    setSavedGroups(loadSavedGroups());
+    setActiveCode(group.code);
+    setActiveGroup(group);
+    setFriends(group.members);
+    setPaidByFriendId(group.members[0]?.id ?? DEFAULT_FRIENDS[0].id);
+    setReceipt((prev) =>
+      prev.ocrSource === 'preset'
+        ? createDemoReceiptForFriends(prev.presetId ?? 'friday-dinner', group.members)
+        : prev
+    );
+    setSelectedItemIds([]);
+    setHistory(loadHistory(group.code));
+    showToast(`Opened ${group.name} (${group.code})`);
+  };
+
+  const handleUnlockGroupCode = (rawCode: string) => {
+    const group = resolveOrCreateGroupForCode(rawCode);
+    enterGroupSession(group);
+  };
+
+  const handleCreateGroup = (name: string, code: string, members: Friend[]) => {
+    const group = resolveOrCreateGroupForCode(code, name, members);
+    enterGroupSession(group);
+    void syncGroupCloudState(group.code, group, []);
+  };
+
+  const handleEnterGuest = () => {
+    saveActiveGroupCode(GUEST_SESSION_CODE);
+    setActiveCode(GUEST_SESSION_CODE);
+    setActiveGroup(null);
+    setFriends([...DEFAULT_FRIENDS]);
+    setPaidByFriendId(DEFAULT_FRIENDS[0].id);
+    setReceipt(createDemoReceiptForFriends('friday-dinner', DEFAULT_FRIENDS));
+    setHistory(loadHistory());
+    setCloudSyncState('local');
+  };
+
+  const handleLockToGate = () => {
+    saveActiveGroupCode(null);
+    setActiveCode(null);
+    setActiveGroup(null);
+  };
+
+  const persistGroupMembers = (nextMembers: Friend[]) => {
+    if (!activeGroup) return;
+    const updatedGroup: FriendGroup = {
+      ...activeGroup,
+      members: nextMembers,
+      updatedAt: new Date().toISOString(),
+    };
+    setActiveGroup(updatedGroup);
+    setSavedGroups(upsertSavedGroup(updatedGroup));
+    void syncGroupCloudState(updatedGroup.code, updatedGroup, history).then((res) => {
+      if (res?.cloudEnabled) setCloudSyncState('synced');
+    });
+  };
+
   const split = useMemo(
     () =>
       calculateSplit({
@@ -106,9 +289,10 @@ export function App() {
   );
 
   const handleSelectPreset = (presetId: string) => {
-    setReceipt(createDemoReceipt(presetId));
-    setFriends([...DEFAULT_FRIENDS]);
-    setPaidByFriendId(DEFAULT_FRIENDS[0].id);
+    setReceipt(createDemoReceiptForFriends(presetId, friends));
+    setPaidByFriendId((prev) =>
+      friends.some((f) => f.id === prev) ? prev : (friends[0]?.id ?? DEFAULT_FRIENDS[0].id)
+    );
     setSelectedItemIds([]);
     setHoveredItemId(null);
     setFocusedItemId(null);
@@ -318,7 +502,9 @@ export function App() {
       name,
       colorKey: nextColor,
     };
-    setFriends((prev) => [...prev, newFriend]);
+    const nextFriends = [...friends, newFriend];
+    setFriends(nextFriends);
+    persistGroupMembers(nextFriends);
   };
 
   const handleRemoveFriend = (friendId: string) => {
@@ -335,6 +521,17 @@ export function App() {
         assignedFriendIds: item.assignedFriendIds.filter((id) => id !== friendId),
       })),
     }));
+    persistGroupMembers(remaining);
+  };
+
+  const handleRestoreBackGaters = () => {
+    const bg = createBackGatersGroup();
+    setActiveGroup(bg);
+    setSavedGroups(upsertSavedGroup(bg));
+    setFriends(bg.members);
+    setPaidByFriendId(bg.members[0].id);
+    void syncGroupCloudState(bg.code, bg, history);
+    showToast('Restored BackGaters default members');
   };
 
   const handleSaveToHistory = () => {
@@ -361,8 +558,14 @@ export function App() {
       categoryTotalsCents,
     };
 
-    const next = saveReceiptToHistory(record);
+    const groupCode = activeGroup?.code;
+    const next = saveReceiptToHistory(record, groupCode);
     setHistory(next);
+    if (activeGroup) {
+      void syncGroupCloudState(activeGroup.code, activeGroup, next).then((res) => {
+        if (res?.cloudEnabled) setCloudSyncState('synced');
+      });
+    }
     showToast(`Saved "${receipt.merchantName}" to History & Trends`);
   };
 
@@ -395,6 +598,16 @@ export function App() {
     showToast('Copied settlement summary for group chat');
   };
 
+  if (activeCode === null) {
+    return (
+      <GroupAccessGate
+        onUnlockCode={handleUnlockGroupCode}
+        onCreateGroup={handleCreateGroup}
+        onEnterGuest={handleEnterGuest}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <input
@@ -422,6 +635,10 @@ export function App() {
         onSaveToHistory={handleSaveToHistory}
         historyCount={history.length}
         isScanning={isScanning}
+        activeGroupName={activeGroup ? activeGroup.name : 'Guest Demo'}
+        activeMemberCount={friends.length}
+        isGuestMode={!activeGroup}
+        onOpenGroups={() => setIsGroupsModalOpen(true)}
         mobileStudioTabs={
           activeView === 'studio' ? (
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
@@ -590,23 +807,50 @@ export function App() {
       ) : (
         <HistoryTrends
           records={history}
+          activeGroup={activeGroup}
+          cloudSyncState={cloudSyncState}
+          onRefreshCloud={
+            activeGroup
+              ? () => {
+                  void syncWithCloudForGroup(activeGroup, history);
+                  showToast('Synced group history');
+                }
+              : undefined
+          }
+          onOpenGroups={() => setIsGroupsModalOpen(true)}
           onLoadRecord={handleLoadRecord}
           onDeleteRecord={(id) => {
-            setHistory(deleteHistoryRecord(id));
+            const next = deleteHistoryRecord(id, activeGroup?.code);
+            setHistory(next);
+            if (activeGroup) {
+              void syncGroupCloudState(activeGroup.code, activeGroup, next, [id]);
+            }
             showToast('Removed receipt from history', 'info');
           }}
           onLoadSampleHistory={() => {
-            setHistory(loadSampleHistory());
+            const next = loadSampleHistory(activeGroup?.code);
+            setHistory(next);
+            if (activeGroup) {
+              void syncGroupCloudState(activeGroup.code, activeGroup, next);
+            }
             showToast('Loaded 3 sample receipts into history');
           }}
           onClearAllHistory={() => {
-            setHistory(clearAllHistory());
-            showToast('Cleared personal receipt history', 'info');
+            const deletedIds = history.map((r) => r.id);
+            const next = clearAllHistory(activeGroup?.code);
+            setHistory(next);
+            if (activeGroup) {
+              void syncGroupCloudState(activeGroup.code, activeGroup, next, deletedIds);
+            }
+            showToast('Cleared group receipt history', 'info');
           }}
           onImportHistory={(rawJson) => {
             try {
-              const next = importHistoryJson(rawJson);
+              const next = importHistoryJson(rawJson, activeGroup?.code);
               setHistory(next);
+              if (activeGroup) {
+                void syncGroupCloudState(activeGroup.code, activeGroup, next);
+              }
               showToast(`Imported backup (${next.length} total saved)`);
             } catch {
               showToast('Invalid KKB-KanyaKanyaBayad backup file', 'info');
@@ -615,6 +859,22 @@ export function App() {
           onNotify={(msg) => showToast(msg)}
         />
       )}
+
+      <GroupManagerModal
+        isOpen={isGroupsModalOpen}
+        onClose={() => setIsGroupsModalOpen(false)}
+        activeGroup={activeGroup}
+        isGuestMode={!activeGroup}
+        savedGroups={savedGroups}
+        cloudEnabled={cloudSyncState === 'synced'}
+        onSelectGroupCode={handleUnlockGroupCode}
+        onCreateGroup={handleCreateGroup}
+        onAddMember={handleAddFriend}
+        onRemoveMember={handleRemoveFriend}
+        onRestoreBackGaters={handleRestoreBackGaters}
+        onLockToGate={handleLockToGate}
+        onNotify={(msg) => showToast(msg)}
+      />
 
       {/* Toast Notification */}
       {toast && (

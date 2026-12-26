@@ -12,7 +12,7 @@ import {
   TrendingUp,
   Upload,
 } from 'lucide-react';
-import type { ExpenseCategory, SavedReceiptRecord } from '../types/receipt';
+import type { ExpenseCategory, FriendGroup, SavedReceiptRecord } from '../types/receipt';
 import {
   calculateSplit,
   formatCents,
@@ -27,6 +27,10 @@ import { FRIEND_COLOR_PALETTE } from '../data/demoPresets';
 
 interface HistoryTrendsProps {
   records: SavedReceiptRecord[];
+  activeGroup?: FriendGroup | null;
+  cloudSyncState?: 'synced' | 'local' | 'syncing';
+  onRefreshCloud?: () => void;
+  onOpenGroups?: () => void;
   onLoadRecord: (record: SavedReceiptRecord) => void;
   onDeleteRecord: (id: string) => void;
   onLoadSampleHistory: () => void;
@@ -45,6 +49,10 @@ const CATEGORY_HEX: Record<ExpenseCategory, string> = {
 
 export function HistoryTrends({
   records,
+  activeGroup,
+  cloudSyncState = 'local',
+  onRefreshCloud,
+  onOpenGroups,
   onLoadRecord,
   onDeleteRecord,
   onLoadSampleHistory,
@@ -97,17 +105,50 @@ export function HistoryTrends({
 
   return (
     <main className="mx-auto max-w-[1320px] space-y-4 px-3 py-4 sm:space-y-5 sm:px-6 sm:py-5">
-      {/* Personal Privacy Banner */}
+      {/* Group & Sync Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs text-emerald-950">
         <div className="flex items-center gap-2">
           <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-          <span>
-            <strong>Private to this device:</strong> Your saved splits and spending trends
-            are stored locally in your own browser — never shared with other users.
-          </span>
+          {activeGroup ? (
+            <span>
+              <strong>{activeGroup.name}</strong>{' '}
+              <span className="tabular-nums-mono rounded bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                {activeGroup.code}
+              </span>{' '}
+              ·{' '}
+              {cloudSyncState === 'syncing'
+                ? 'Syncing group history…'
+                : cloudSyncState === 'synced'
+                  ? 'Shared across devices with this group code.'
+                  : 'Retained on this device under your group code.'}
+            </span>
+          ) : (
+            <span>
+              <strong>Private to this device:</strong> Your saved splits and spending
+              trends are stored locally in your own browser.
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {onOpenGroups && (
+            <button
+              type="button"
+              onClick={onOpenGroups}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-900 hover:bg-emerald-100/50"
+            >
+              <span>Group Code</span>
+            </button>
+          )}
+          {onRefreshCloud && activeGroup && (
+            <button
+              type="button"
+              onClick={onRefreshCloud}
+              className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-900 hover:bg-emerald-100/50"
+            >
+              <span>Sync</span>
+            </button>
+          )}
           <input
             ref={importInputRef}
             type="file"

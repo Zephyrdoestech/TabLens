@@ -1,12 +1,18 @@
 import type { SavedReceiptRecord } from '../types/receipt';
 import { createSeedHistoryRecords } from '../data/demoPresets';
 
-const HISTORY_KEY = 'tablens_receipt_history_v1';
+const LEGACY_HISTORY_KEY = 'tablens_receipt_history_v1';
+const GROUP_HISTORY_KEY_PREFIX = 'kkb_group_history_v1:';
 
 const SAFE_IMAGE_DATA_URL_RE =
   /^data:image\/(jpeg|jpg|png|webp|svg\+xml);(base64,|charset=utf-8,)/i;
 
-function isValidHistoryRecord(val: unknown): val is SavedReceiptRecord {
+export function getHistoryStorageKey(groupCode?: string): string {
+  const trimmed = groupCode?.trim().toUpperCase();
+  return trimmed ? `${GROUP_HISTORY_KEY_PREFIX}${trimmed}` : LEGACY_HISTORY_KEY;
+}
+
+export function isValidHistoryRecord(val: unknown): val is SavedReceiptRecord {
   if (!val || typeof val !== 'object') return false;
   const rec = val as Record<string, unknown>;
   if (
@@ -42,12 +48,12 @@ function isValidHistoryRecord(val: unknown): val is SavedReceiptRecord {
 }
 
 /**
- * Loads the current browser user's private receipt history.
- * Starts empty for each individual user so demo data never mixes into personal spending.
+ * Loads receipt history for the given group code (or legacy device storage when omitted).
+ * Starts empty so demo data never mixes into a group's real splits.
  */
-export function loadHistory(): SavedReceiptRecord[] {
+export function loadHistory(groupCode?: string): SavedReceiptRecord[] {
   try {
-    const raw = window.localStorage.getItem(HISTORY_KEY);
+    const raw = window.localStorage.getItem(getHistoryStorageKey(groupCode));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -57,39 +63,60 @@ export function loadHistory(): SavedReceiptRecord[] {
   }
 }
 
-export function saveReceiptToHistory(record: SavedReceiptRecord): SavedReceiptRecord[] {
-  const existing = loadHistory();
+export function replaceGroupHistory(
+  records: SavedReceiptRecord[],
+  groupCode?: string
+): SavedReceiptRecord[] {
+  const valid = records
+    .filter(isValidHistoryRecord)
+    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  try {
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify(valid));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+  return valid;
+}
+
+export function saveReceiptToHistory(
+  record: SavedReceiptRecord,
+  groupCode?: string
+): SavedReceiptRecord[] {
+  const existing = loadHistory(groupCode);
   const filtered = existing.filter((r) => r.id !== record.id);
   const next = [record, ...filtered].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify(next));
   } catch {
     // Ignore storage quota errors gracefully
   }
   return next;
 }
 
-export function deleteHistoryRecord(id: string): SavedReceiptRecord[] {
-  const next = loadHistory().filter((r) => r.id !== id);
+export function deleteHistoryRecord(
+  id: string,
+  groupCode?: string
+): SavedReceiptRecord[] {
+  const next = loadHistory(groupCode).filter((r) => r.id !== id);
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify(next));
   } catch {
     // Ignore storage quota errors gracefully
   }
   return next;
 }
 
-export function clearAllHistory(): SavedReceiptRecord[] {
+export function clearAllHistory(groupCode?: string): SavedReceiptRecord[] {
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify([]));
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify([]));
   } catch {
     // Ignore storage quota errors gracefully
   }
   return [];
 }
 
-export function loadSampleHistory(): SavedReceiptRecord[] {
-  const existing = loadHistory();
+export function loadSampleHistory(groupCode?: string): SavedReceiptRecord[] {
+  const existing = loadHistory(groupCode);
   const samples = createSeedHistoryRecords();
   const byId = new Map<string, SavedReceiptRecord>();
   for (const r of existing) byId.set(r.id, r);
@@ -100,7 +127,7 @@ export function loadSampleHistory(): SavedReceiptRecord[] {
     b.savedAt.localeCompare(a.savedAt)
   );
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify(next));
   } catch {
     // Ignore storage quota errors gracefully
   }
@@ -120,7 +147,10 @@ export function exportHistoryJson(records: SavedReceiptRecord[]): string {
   );
 }
 
-export function importHistoryJson(rawJson: string): SavedReceiptRecord[] {
+export function importHistoryJson(
+  rawJson: string,
+  groupCode?: string
+): SavedReceiptRecord[] {
   const parsed = JSON.parse(rawJson) as unknown;
   const candidateArray = Array.isArray(parsed)
     ? parsed
@@ -133,7 +163,7 @@ export function importHistoryJson(rawJson: string): SavedReceiptRecord[] {
   }
 
   const validIncoming = candidateArray.filter(isValidHistoryRecord);
-  const existing = loadHistory();
+  const existing = loadHistory(groupCode);
   const byId = new Map<string, SavedReceiptRecord>();
   for (const r of existing) byId.set(r.id, r);
   for (const r of validIncoming) byId.set(r.id, r);
@@ -142,7 +172,7 @@ export function importHistoryJson(rawJson: string): SavedReceiptRecord[] {
     b.savedAt.localeCompare(a.savedAt)
   );
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    window.localStorage.setItem(getHistoryStorageKey(groupCode), JSON.stringify(next));
   } catch {
     // Ignore storage quota errors gracefully
   }

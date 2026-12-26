@@ -142,3 +142,18 @@ export interface SavedReceiptRecord {
   grandTotalCents: number;
   categoryTotalsCents: Record<ExpenseCategory, number>;
 }
+
+export interface FriendGroup {
+  code: string;
+  name: string;
+  members: Friend[];
+  createdAt: string;
+  updatedAt: string;
+  isBuiltIn?: boolean;
+}
+
+export interface GroupCloudState {
+  group: FriendGroup;
+  history: SavedReceiptRecord[];
+  updatedAt: string;
+}

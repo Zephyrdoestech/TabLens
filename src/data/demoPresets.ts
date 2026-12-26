@@ -2,12 +2,35 @@ import type {
   BoundingBox,
   Friend,
   FriendColorKey,
+  FriendGroup,
   ItemCategory,
   LineItem,
   ReceiptData,
   SavedReceiptRecord,
 } from '../types/receipt';
 import { calculateSplit, formatCents } from '../engine/splitCalculator';
+
+export const BACKGATERS_CODE = 'BACKGATERS';
+
+export const BACKGATERS_FRIENDS: Friend[] = [
+  { id: 'bg-lance', name: 'Lance Chan', colorKey: 'indigo' },
+  { id: 'bg-darryll', name: 'Darryll', colorKey: 'teal' },
+  { id: 'bg-kheila', name: 'Kheila', colorKey: 'rose' },
+  { id: 'bg-christine', name: 'Christine', colorKey: 'orange' },
+  { id: 'bg-owyn', name: 'Owyn', colorKey: 'violet' },
+];
+
+export function createBackGatersGroup(): FriendGroup {
+  const now = '2026-12-26T00:00:00.000Z';
+  return {
+    code: BACKGATERS_CODE,
+    name: 'BackGaters',
+    members: BACKGATERS_FRIENDS.map((f) => ({ ...f })),
+    createdAt: now,
+    updatedAt: now,
+    isBuiltIn: true,
+  };
+}
 
 export const DEFAULT_FRIENDS: Friend[] = [
   { id: 'f-sam', name: 'Sam', colorKey: 'indigo' },
@@ -600,6 +623,39 @@ export function createDemoReceipt(presetId: string): ReceiptData {
     tipCents: spec.tipCents,
     discountCents: spec.discountCents,
     ocrSource: 'preset',
+  };
+}
+
+/**
+ * Builds a demo receipt with default assignments mapped onto the active group's
+ * permanent friend roster so switching demo receipts never resets BackGaters or
+ * custom group members.
+ */
+export function createDemoReceiptForFriends(
+  presetId: string,
+  friends: Friend[]
+): ReceiptData {
+  const base = createDemoReceipt(presetId);
+  if (friends.length === 0) return base;
+
+  const defaultIndexMap = new Map(DEFAULT_FRIENDS.map((f, idx) => [f.id, idx]));
+  return {
+    ...base,
+    items: base.items.map((item) => {
+      if (item.assignedFriendIds.length === 0) return item;
+      const mappedIds = Array.from(
+        new Set(
+          item.assignedFriendIds.map((fid) => {
+            const idx = defaultIndexMap.get(fid) ?? 0;
+            return friends[idx % friends.length].id;
+          })
+        )
+      );
+      return {
+        ...item,
+        assignedFriendIds: mappedIds,
+      };
+    }),
   };
 }
 

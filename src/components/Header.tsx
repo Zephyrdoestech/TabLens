@@ -5,6 +5,7 @@ import {
   Camera,
   Receipt,
   Upload,
+  Users,
 } from 'lucide-react';
 import { DEMO_PRESET_METAS } from '../data/demoPresets';
 
@@ -20,6 +21,10 @@ interface HeaderProps {
   onSaveToHistory: () => void;
   historyCount: number;
   isScanning: boolean;
+  activeGroupName: string;
+  activeMemberCount: number;
+  isGuestMode: boolean;
+  onOpenGroups: () => void;
   mobileStudioTabs?: ReactNode;
 }
 
@@ -33,6 +38,10 @@ export function Header({
   onSaveToHistory,
   historyCount,
   isScanning,
+  activeGroupName,
+  activeMemberCount,
+  isGuestMode,
+  onOpenGroups,
   mobileStudioTabs,
 }: HeaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -132,6 +141,26 @@ export function Header({
               }
             }}
           />
+
+          <button
+            type="button"
+            onClick={onOpenGroups}
+            className={`btn-tactile inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isGuestMode
+                ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100/80'
+            }`}
+            title="Switch friend group or view access code"
+            aria-label="Open friend groups"
+          >
+            <Users className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+            <span className="max-w-[92px] truncate sm:max-w-[130px]">
+              {activeGroupName}
+            </span>
+            <span className="hidden rounded-full bg-white/80 px-1.5 py-0.2 text-[10px] font-bold text-emerald-800 sm:inline">
+              {activeMemberCount}
+            </span>
+          </button>
 
           <button
             type="button"
