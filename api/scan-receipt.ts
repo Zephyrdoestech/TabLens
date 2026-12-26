@@ -38,23 +38,42 @@ function getAllowedOrigin(request: Request): { allowed: boolean; originHeader: s
     return { allowed: true, originHeader: null };
   }
 
-  let selfOrigin: string | null = null;
+  const allowedSet = new Set<string>();
+
   try {
-    selfOrigin = new URL(request.url).origin;
+    allowedSet.add(new URL(request.url).origin);
   } catch {
-    selfOrigin = null;
+    // ignore invalid URL
   }
 
-  if (selfOrigin && requestOrigin === selfOrigin) {
-    return { allowed: true, originHeader: requestOrigin };
+  const host = request.headers.get('host')?.trim();
+  if (host) {
+    allowedSet.add(`https://${host}`);
+    allowedSet.add(`http://${host}`);
   }
 
-  const configured = (process.env.ALLOWED_ORIGIN ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  if (forwardedHost) {
+    allowedSet.add(`https://${forwardedHost}`);
+    allowedSet.add(`http://${forwardedHost}`);
+  }
 
-  if (configured.includes(requestOrigin)) {
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) {
+    allowedSet.add(`https://${vercelUrl}`);
+  }
+
+  const prodUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodUrl) {
+    allowedSet.add(`https://${prodUrl}`);
+  }
+
+  for (const entry of (process.env.ALLOWED_ORIGIN ?? '').split(',')) {
+    const trimmed = entry.trim();
+    if (trimmed) allowedSet.add(trimmed);
+  }
+
+  if (allowedSet.has(requestOrigin)) {
     return { allowed: true, originHeader: requestOrigin };
   }
 
@@ -63,7 +82,7 @@ function getAllowedOrigin(request: Request): { allowed: boolean; originHeader: s
 
 function buildSecurityHeaders(originHeader: string | null): Record<string, string> {
   const headers: Record<string, string> = {
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': 'no-store',
     Vary: 'Origin',
@@ -124,6 +143,19 @@ function isRateLimited(ip: string, now = Date.now()): boolean {
   recent.push(now);
   rateLimitBuckets.set(ip, recent);
   return false;
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const { allowed, originHeader } = getAllowedOrigin(request);
+  const secHeaders = buildSecurityHeaders(originHeader);
+  if (!allowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, 403, secHeaders);
+  }
+
+  const configured = Boolean(
+    process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim()
+  );
+  return jsonResponse({ ok: true, configured }, 200, secHeaders);
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -220,6 +252,14 @@ export async function POST(request: Request): Promise<Response> {
 
     if (geminiKey) {
       const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      };
+      if (model.startsWith('gemini-2.5-')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model
@@ -240,26 +280,29 @@ export async function POST(request: Request): Promise<Response> {
                 ],
               },
             ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
+            generationConfig,
           }),
         }
       );
 
       if (!res.ok) {
         return jsonResponse(
-          { error: 'Unable to scan receipt right now.' },
+          { error: `Receipt scanner upstream error (HTTP ${res.status}).` },
           502,
           secHeaders
         );
       }
 
       const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+        }>;
       };
-      rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const parts = data?.candidates?.[0]?.content?.parts ?? [];
+      const jsonPart =
+        parts.find((p) => !p.thought && typeof p.text === 'string' && p.text.trim()) ??
+        parts.find((p) => typeof p.text === 'string' && p.text.trim());
+      rawJsonText = jsonPart?.text ?? '';
     } else if (openaiKey) {
       const model = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -288,7 +331,7 @@ export async function POST(request: Request): Promise<Response> {
 
       if (!res.ok) {
         return jsonResponse(
-          { error: 'Unable to scan receipt right now.' },
+          { error: `Receipt scanner upstream error (HTTP ${res.status}).` },
           502,
           secHeaders
         );
@@ -314,7 +357,7 @@ export async function POST(request: Request): Promise<Response> {
       {
         error: isTimeout
           ? 'Receipt scan timed out. Please try again.'
-          : 'Unable to scan receipt right now.',
+          : 'Unable to parse receipt scan response.',
       },
       isTimeout ? 504 : 502,
       secHeaders

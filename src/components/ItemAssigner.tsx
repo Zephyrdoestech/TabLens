@@ -4,6 +4,7 @@ import {
   Check,
   Edit3,
   Plus,
+  RotateCcw,
   Trash2,
   UserPlus,
   Users,
@@ -41,6 +42,7 @@ interface ItemAssignerProps {
   onAddFriend: (name: string) => void;
   onRemoveFriend: (friendId: string) => void;
   onChangePaidBy: (friendId: string) => void;
+  onRetryScan?: () => void;
 }
 
 const CATEGORIES: ItemCategory[] = ['Food', 'Drinks', 'Groceries', 'Other'];
@@ -74,6 +76,7 @@ export function ItemAssigner({
   onAddFriend,
   onRemoveFriend,
   onChangePaidBy,
+  onRetryScan,
 }: ItemAssignerProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -337,20 +340,37 @@ export function ItemAssigner({
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div>
                     <p className="text-xs font-bold text-slate-900">
-                      Couldn&apos;t read items from this photo
+                      {receipt.scanError
+                        ? 'Receipt scan failed'
+                        : "Couldn't read items from this photo"}
                     </p>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                      Glare, creases, or handwriting can make a receipt hard to scan. Try a
-                      clearer photo or add items manually while viewing your receipt.
+                      {receipt.scanError
+                        ? receipt.scanError
+                        : 'Glare, creases, or handwriting can make a receipt hard to scan. Try a clearer photo or add items manually while viewing your receipt.'}
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {receipt.scanError && onRetryScan && (
+                    <button
+                      type="button"
+                      onClick={onRetryScan}
+                      className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Retry Scan</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleAddMissed}
-                    className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    className={`btn-tactile inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                      receipt.scanError && onRetryScan
+                        ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                    }`}
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Add Item Manually</span>

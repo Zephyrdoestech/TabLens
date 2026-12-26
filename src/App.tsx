@@ -57,6 +57,7 @@ export function App() {
     null
   );
   const toastTimerRef = useRef<number | null>(null);
+  const lastUploadedFileRef = useRef<File | null>(null);
 
   const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
     if (toastTimerRef.current !== null) {
@@ -93,6 +94,7 @@ export function App() {
   };
 
   const handleUploadFile = async (file: File) => {
+    lastUploadedFileRef.current = file;
     setIsScanning(true);
     setScanProgress(5);
     setScanStatus('Starting receipt scan…');
@@ -109,11 +111,15 @@ export function App() {
       setHoveredItemId(null);
       setFocusedItemId(null);
 
-      showToast(
-        `Extracted ${scanned.items.length} item${
-          scanned.items.length === 1 ? '' : 's'
-        } from ${scanned.merchantName}`
-      );
+      if (scanned.scanError) {
+        showToast(scanned.scanError, 'info');
+      } else {
+        showToast(
+          `Extracted ${scanned.items.length} item${
+            scanned.items.length === 1 ? '' : 's'
+          } from ${scanned.merchantName}`
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to scan receipt image';
       showToast(msg, 'info');
@@ -412,6 +418,15 @@ export function App() {
                   onAddFriend={handleAddFriend}
                   onRemoveFriend={handleRemoveFriend}
                   onChangePaidBy={setPaidByFriendId}
+                  onRetryScan={
+                    lastUploadedFileRef.current
+                      ? () => {
+                          if (lastUploadedFileRef.current) {
+                            void handleUploadFile(lastUploadedFileRef.current);
+                          }
+                        }
+                      : undefined
+                  }
                 />
               </div>
 

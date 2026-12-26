@@ -62,6 +62,7 @@ export interface ReceiptData {
   ocrSource: OcrSource;
   presetId?: string;
   rawOcrText?: string;
+  scanError?: string;
 }
 
 export interface SplitInput {

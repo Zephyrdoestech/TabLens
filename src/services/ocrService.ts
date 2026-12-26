@@ -697,8 +697,9 @@ function compressImageForProxy(img: HTMLImageElement): string {
 const SCAN_TIMEOUT_MS = 28_000;
 
 /**
- * Scans an uploaded receipt image via the server proxy, falling back silently
- * to lazy-loaded client-side OCR when the server endpoint is unavailable.
+ * Scans an uploaded receipt image via `/api/scan-receipt`, falling back to
+ * lazy-loaded client-side OCR only when the endpoint is absent (404/405) or offline.
+ * Real server/upstream errors are surfaced clearly instead of being swallowed.
  */
 export async function scanReceipt(
   file: File,
@@ -709,16 +710,16 @@ export async function scanReceipt(
     throw new Error(fileCheck.reason);
   }
 
+  onProgress?.(15, 'Preparing receipt…');
+  const imageDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(imageDataUrl);
+  const imageWidth = img.naturalWidth || img.width || 800;
+  const imageHeight = img.naturalHeight || img.height || 1200;
+
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
 
   try {
-    onProgress?.(15, 'Preparing receipt…');
-    const imageDataUrl = await readFileAsDataUrl(file);
-    const img = await loadImageElement(imageDataUrl);
-    const imageWidth = img.naturalWidth || img.width || 800;
-    const imageHeight = img.naturalHeight || img.height || 1200;
-
     onProgress?.(45, 'Reading receipt…');
     const compressed = compressImageForProxy(img);
     const endpoint =
@@ -732,8 +733,36 @@ export async function scanReceipt(
       body: JSON.stringify({ imageDataUrl: compressed }),
     });
 
+    if (res.status === 404 || res.status === 405) {
+      onProgress?.(20, 'Reading receipt locally…');
+      return scanReceiptWithTesseract(file, onProgress);
+    }
+
     if (!res.ok) {
-      throw new Error(`Scan endpoint returned ${res.status}`);
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) {
+          detail = `HTTP ${res.status}: ${errBody.error}`;
+        }
+      } catch {
+        // ignore non-JSON error body
+      }
+      onProgress?.(100, 'Scan failed');
+      return {
+        id: `receipt-${Date.now()}`,
+        merchantName: 'Scanned Receipt',
+        date: new Date().toISOString().slice(0, 10),
+        imageDataUrl,
+        imageWidth,
+        imageHeight,
+        items: [],
+        taxCents: 0,
+        tipCents: 0,
+        discountCents: 0,
+        ocrSource: 'scan',
+        scanError: `Receipt scan failed (${detail})`,
+      };
     }
 
     onProgress?.(85, 'Extracting items & totals…');
@@ -754,9 +783,31 @@ export async function scanReceipt(
       discountCents: validated.discountCents,
       ocrSource: 'scan',
     };
-  } catch {
-    onProgress?.(20, 'Reading receipt locally…');
-    return scanReceiptWithTesseract(file, onProgress);
+  } catch (err) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      onProgress?.(20, 'Offline — reading receipt locally…');
+      return scanReceiptWithTesseract(file, onProgress);
+    }
+    const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+    const message = isTimeout
+      ? 'Receipt scan timed out after 28s. Please retry.'
+      : err instanceof Error
+        ? err.message
+        : 'Unable to reach receipt scanner.';
+    return {
+      id: `receipt-${Date.now()}`,
+      merchantName: 'Scanned Receipt',
+      date: new Date().toISOString().slice(0, 10),
+      imageDataUrl,
+      imageWidth,
+      imageHeight,
+      items: [],
+      taxCents: 0,
+      tipCents: 0,
+      discountCents: 0,
+      ocrSource: 'scan',
+      scanError: message,
+    };
   } finally {
     globalThis.clearTimeout(timeoutId);
   }

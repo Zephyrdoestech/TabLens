@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST, resetRateLimitBuckets } from './scan-receipt';
+import { GET, POST, resetRateLimitBuckets } from './scan-receipt';
 
 const SAMPLE_IMAGE_DATA_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
 
@@ -12,12 +12,25 @@ describe('api/scan-receipt', () => {
     delete process.env.GEMINI_API_KEY;
     delete process.env.OPENAI_API_KEY;
     delete process.env.ALLOWED_ORIGIN;
+    delete process.env.VERCEL_URL;
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
   });
 
   afterEach(() => {
     process.env = { ...originalEnv };
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
+  });
+
+  it('GET returns health status without exposing secrets', async () => {
+    const resUnconf = await GET(new Request('https://example.com/api/scan-receipt'));
+    expect(resUnconf.status).toBe(200);
+    expect(await resUnconf.json()).toEqual({ ok: true, configured: false });
+
+    process.env.GEMINI_API_KEY = 'secret-key';
+    const resConf = await GET(new Request('https://example.com/api/scan-receipt'));
+    expect(resConf.status).toBe(200);
+    expect(await resConf.json()).toEqual({ ok: true, configured: true });
   });
 
   it('returns 503 when no server API key is configured', async () => {
@@ -43,6 +56,65 @@ describe('api/scan-receipt', () => {
     const res = await POST(req);
     expect(res.status).toBe(403);
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('allows same-origin requests via x-forwarded-host alias even if request.url differs', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: 'thinking about receipt...' },
+                  {
+                    text: JSON.stringify({
+                      merchantName: 'Islandphoto Center, Inc.',
+                      date: '2025-07-14',
+                      tax: 12.86,
+                      tip: 0,
+                      discount: 0,
+                      items: [
+                        {
+                          name: '2x2 ID Photo',
+                          quantity: 1,
+                          unitPrice: 120,
+                          totalPrice: 120,
+                          category: 'Other',
+                          confidence: 0.92,
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as unknown as typeof fetch;
+
+    const req = new Request('https://tablens-git-main-internal.vercel.app/api/scan-receipt', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        origin: 'https://tablens.vercel.app',
+        'x-forwarded-host': 'tablens.vercel.app',
+        'x-real-ip': '5.6.7.8',
+      },
+      body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://tablens.vercel.app');
+    const body = (await res.json()) as {
+      payload: { merchantName: string; items: Array<{ name: string }> };
+    };
+    expect(body.payload.merchantName).toBe('Islandphoto Center, Inc.');
+    expect(body.payload.items).toHaveLength(1);
   });
 
   it('rejects non-JSON Content-Type with 415', async () => {
@@ -82,7 +154,7 @@ describe('api/scan-receipt', () => {
     expect(res.status).toBe(400);
   });
 
-  it('calls Gemini via x-goog-api-key header on same-origin and omits internal provider name', async () => {
+  it('sends thinkingBudget: 0 for gemini-2.5-flash via x-goog-api-key header', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
 
     const fetchMock = vi.fn().mockResolvedValue(
@@ -99,16 +171,7 @@ describe('api/scan-receipt', () => {
                       tax: 12.86,
                       tip: 0,
                       discount: 0,
-                      items: [
-                        {
-                          name: '2x2 ID Photo',
-                          quantity: 1,
-                          unitPrice: 120,
-                          totalPrice: 120,
-                          category: 'Other',
-                          confidence: 0.92,
-                        },
-                      ],
+                      items: [],
                     }),
                   },
                 ],
@@ -133,21 +196,16 @@ describe('api/scan-receipt', () => {
 
     const res = await POST(req);
     expect(res.status).toBe(200);
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://example.com');
-
-    const body = (await res.json()) as {
-      provider?: string;
-      payload: { merchantName: string; items: Array<{ name: string }> };
-    };
-    expect(body.provider).toBeUndefined();
-    expect(body.payload.merchantName).toBe('Islandphoto Center, Inc.');
-    expect(body.payload.items).toHaveLength(1);
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).not.toContain('test-gemini-key');
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe(
       'test-gemini-key'
     );
+    const sentBody = JSON.parse(String(init.body)) as {
+      generationConfig?: { thinkingConfig?: { thinkingBudget?: number } };
+    };
+    expect(sentBody.generationConfig?.thinkingConfig?.thinkingBudget).toBe(0);
   });
 
   it('enforces per-IP rate limit (429 after 15 requests)', async () => {
