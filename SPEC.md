@@ -1,7 +1,7 @@
-# TabLens — Product & Technical Specification (`SPEC.md`)
+# KKB-KanyaKanyaBayad — Product & Technical Specification (`SPEC.md`)
 
 ## 1. Overview
-TabLens is a client-side **Receipt OCR, Expense Breakdown & Friend Bill Splitter** built with React, TypeScript, Tailwind CSS, Vite, `tesseract.js`, `lucide-react`, and Vitest.
+KKB-KanyaKanyaBayad is a client-side **Receipt OCR, Expense Breakdown & Friend Bill Splitter** built with React, TypeScript, Tailwind CSS, Vite, `tesseract.js`, `lucide-react`, and Vitest.
 
 ## 2. Core Architectural Rules
 1. **Strict Separation of Concerns**: All bill-splitting math (`src/engine/splitCalculator.ts`), history aggregation (`src/engine/historyAnalytics.ts`), OCR parsing (`src/services/ocrService.ts`), and persistence (`src/services/storageService.ts`) are pure TypeScript modules independent of React UI components.

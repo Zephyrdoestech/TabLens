@@ -45,8 +45,8 @@ export function Header({
               <Receipt className="h-4 w-4 text-emerald-400" />
             </div>
             <div>
-              <span className="text-base font-bold tracking-tight text-slate-900">
-                TabLens
+              <span className="whitespace-nowrap text-sm font-bold tracking-tight text-slate-900 sm:text-base">
+                KKB-KanyaKanyaBayad
               </span>
               <span className="ml-2 hidden rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 2xl:inline-block">
                 Centavo-Exact Split

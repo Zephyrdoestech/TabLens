@@ -89,7 +89,7 @@ export function HistoryTrends({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `tablens-history-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `kkb-kanyakanyabayad-history-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('Exported personal receipt backup');

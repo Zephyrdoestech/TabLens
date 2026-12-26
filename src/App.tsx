@@ -566,7 +566,7 @@ export function App() {
               setHistory(next);
               showToast(`Imported backup (${next.length} total saved)`);
             } catch {
-              showToast('Invalid TabLens backup file', 'info');
+              showToast('Invalid KKB-KanyaKanyaBayad backup file', 'info');
             }
           }}
           onNotify={(msg) => showToast(msg)}

@@ -1,4 +1,4 @@
-name: Deploy TabLens to GitHub Pages
+name: Deploy KKB-KanyaKanyaBayad to GitHub Pages
 
 on:
   push:

@@ -52,7 +52,7 @@ describe('storageService', () => {
     clearAllHistory();
 
     const malicious = {
-      app: 'TabLens',
+      app: 'KKB-KanyaKanyaBayad',
       version: 1,
       records: [
         {

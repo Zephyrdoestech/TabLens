@@ -2,7 +2,7 @@
 
 ## Core Invariant
 
-All monetary calculations in TabLens run in **integer cents** (`number`). Floating-point dollar arithmetic is forbidden inside `src/engine/`.
+All monetary calculations in KKB-KanyaKanyaBayad run in **integer cents** (`number`). Floating-point dollar arithmetic is forbidden inside `src/engine/`.
 
 For any receipt:
 

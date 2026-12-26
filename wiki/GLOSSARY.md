@@ -1,4 +1,4 @@
-# TabLens Domain Glossary
+# KKB-KanyaKanyaBayad Domain Glossary
 
 Canonical vocabulary for the Receipt OCR, Expense Breakdown & Friend Bill Splitter domain.
 

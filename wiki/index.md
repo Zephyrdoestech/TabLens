@@ -1,6 +1,6 @@
-# TabLens Knowledge Base
+# KKB-KanyaKanyaBayad Knowledge Base
 
-Persistent project knowledge base documenting TabLens's domain vocabulary, mathematical rounding guarantees, OCR/Vision pipeline, and security boundaries.
+Persistent project knowledge base documenting KKB-KanyaKanyaBayad's domain vocabulary, mathematical rounding guarantees, OCR/Vision pipeline, and security boundaries.
 
 ## Core Docs
 

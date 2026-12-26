@@ -110,7 +110,7 @@ export function loadSampleHistory(): SavedReceiptRecord[] {
 export function exportHistoryJson(records: SavedReceiptRecord[]): string {
   return JSON.stringify(
     {
-      app: 'TabLens',
+      app: 'KKB-KanyaKanyaBayad',
       version: 1,
       exportedAt: new Date().toISOString(),
       records,
@@ -129,7 +129,7 @@ export function importHistoryJson(rawJson: string): SavedReceiptRecord[] {
       : null;
 
   if (!candidateArray) {
-    throw new Error('Invalid TabLens backup file.');
+    throw new Error('Invalid KKB-KanyaKanyaBayad backup file.');
   }
 
   const validIncoming = candidateArray.filter(isValidHistoryRecord);

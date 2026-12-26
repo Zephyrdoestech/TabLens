@@ -1,4 +1,4 @@
-# TabLens — Receipt Scanner, Expense Breakdown & Bill Splitter
+# KKB-KanyaKanyaBayad — Receipt Scanner, Expense Breakdown & Bill Splitter
 
 **Live App:** https://zephyrdoestech.github.io/TabLens/
 
