@@ -256,7 +256,7 @@ export function SettlementAndCharts({
         <button
           type="button"
           onClick={handleCopy}
-          className={`btn-tactile mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold shadow-xs ${
+          className={`btn-tactile mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-sm font-semibold shadow-xs lg:py-2 lg:text-xs ${
             copied
               ? 'bg-emerald-600 text-white'
               : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -274,7 +274,7 @@ export function SettlementAndCharts({
           <h3 className="text-sm font-bold text-slate-900">Spending by Category</h3>
         </div>
 
-        <div className="mt-3 flex items-center gap-4">
+        <div className="mt-3 flex flex-col items-center gap-3 min-[420px]:flex-row min-[420px]:gap-4">
           <div className="relative h-28 w-28 shrink-0">
             <svg viewBox="0 0 112 112" className="h-full w-full -rotate-90">
               <circle
@@ -325,7 +325,7 @@ export function SettlementAndCharts({
             </div>
           </div>
 
-          <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="w-full min-w-0 flex-1 space-y-1.5">
             {split.categoryBreakdown.map((entry) => (
               <div
                 key={entry.category}
@@ -381,7 +381,7 @@ export function SettlementAndCharts({
                 key={friend.id}
                 type="button"
                 onClick={() => setDrawerFriendId(friend.id)}
-                className="group block w-full rounded-lg border border-transparent p-1.5 text-left transition-colors hover:border-slate-200 hover:bg-slate-50/80"
+                className="group block w-full rounded-lg border border-transparent p-2 text-left transition-colors hover:border-slate-200 hover:bg-slate-50/80 lg:p-1.5"
               >
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-1.5">
@@ -415,19 +415,20 @@ export function SettlementAndCharts({
         </div>
       </div>
 
-      {/* Itemized Friend Receipt Drawer Modal */}
+      {/* Itemized Friend Receipt Drawer Modal (Bottom Sheet on Mobile) */}
       {drawerFriend && drawerBreakdown && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
           onClick={() => setDrawerFriendId(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={`${drawerFriend.name} itemized receipt`}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+            className="safe-bottom w-full max-w-md rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-6 shadow-xl sm:max-w-sm sm:rounded-2xl sm:border sm:pb-4"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 sm:hidden" />
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span
@@ -442,7 +443,7 @@ export function SettlementAndCharts({
               <button
                 type="button"
                 onClick={() => setDrawerFriendId(null)}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:p-1"
                 aria-label="Close itemized drawer"
               >
                 <X className="h-4 w-4" />

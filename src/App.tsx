@@ -422,17 +422,13 @@ export function App() {
         onSaveToHistory={handleSaveToHistory}
         historyCount={history.length}
         isScanning={isScanning}
-      />
-
-      {activeView === 'studio' ? (
-        <>
-          {/* Mobile Segmented Tabs */}
-          <div className="border-b border-slate-200 bg-white px-3 py-2 lg:hidden">
+        mobileStudioTabs={
+          activeView === 'studio' ? (
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
               {(
                 [
                   { id: 'receipt', label: 'Receipt' },
-                  { id: 'split', label: 'Split' },
+                  { id: 'split', label: `Split (${receipt.items.length})` },
                   { id: 'breakdown', label: 'Breakdown' },
                 ] as const
               ).map((tab) => (
@@ -440,7 +436,7 @@ export function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => setMobileTab(tab.id)}
-                  className={`btn-tactile rounded-md py-1.5 text-xs font-semibold ${
+                  className={`btn-tactile min-h-[34px] rounded-md py-1.5 text-xs font-semibold ${
                     mobileTab === tab.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600'
@@ -450,14 +446,18 @@ export function App() {
                 </button>
               ))}
             </div>
-          </div>
+          ) : undefined
+        }
+      />
 
+      {activeView === 'studio' ? (
+        <>
           {/* 3-Column Studio Workspace (Desktop) / Tabbed Workspace (Mobile) */}
-          <main className="mx-auto w-full max-w-[1600px] flex-1 p-3 pb-20 lg:h-[calc(100vh-58px)] lg:overflow-hidden lg:p-4 lg:pb-4">
+          <main className="mx-auto w-full max-w-[1600px] flex-1 p-2.5 pb-24 sm:p-3 sm:pb-24 lg:h-[calc(100vh-58px)] lg:overflow-hidden lg:p-4 lg:pb-4">
             <div className="grid h-full grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
               {/* Left Pane: Receipt Viewer */}
               <div
-                className={`h-[70vh] lg:col-span-4 lg:block lg:h-full ${
+                className={`h-[calc(100dvh-250px)] min-h-[380px] lg:col-span-4 lg:block lg:h-full ${
                   mobileTab === 'receipt' ? 'block' : 'hidden'
                 }`}
               >
@@ -561,13 +561,13 @@ export function App() {
           </main>
 
           {/* Sticky Mobile Bottom Bar */}
-          <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm lg:hidden">
-            <div className="text-xs">
+          <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex min-h-[56px] items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-3.5 pt-2 backdrop-blur-sm lg:hidden">
+            <div className="min-w-0 text-xs">
               <span className="text-slate-500">Assigned: </span>
               <span className="tabular-nums-mono font-bold text-slate-900">
                 {formatCents(split.assignedTotalCents)}
               </span>
-              <span className="text-slate-400"> / Total: </span>
+              <span className="text-slate-400"> / </span>
               <span className="tabular-nums-mono font-semibold text-slate-700">
                 {formatCents(split.grandTotalCents)}
               </span>
@@ -575,7 +575,7 @@ export function App() {
             <button
               type="button"
               onClick={handleMobileQuickAction}
-              className={`btn-tactile rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+              className={`btn-tactile min-h-[40px] shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white ${
                 split.unassignedItemIds.length > 0
                   ? 'bg-emerald-600 hover:bg-emerald-700'
                   : 'bg-slate-900 hover:bg-slate-800'
@@ -620,7 +620,7 @@ export function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-16 right-4 z-50 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg lg:bottom-4"
+          className="fixed inset-x-3 bottom-20 z-50 mx-auto flex max-w-sm items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg lg:inset-x-auto lg:bottom-4 lg:right-4"
         >
           {toast.tone === 'success' ? (
             <Check className="h-4 w-4 text-emerald-400" />

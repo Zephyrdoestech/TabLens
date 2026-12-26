@@ -11,11 +11,33 @@
 }
 
 @layer base {
+  html {
+    overflow-x: clip;
+  }
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
   }
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .tabular-nums-mono {
