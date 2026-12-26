@@ -171,10 +171,12 @@ function scoreGeminiModel(id: string): number {
   const major = verMatch ? Number.parseInt(verMatch[1], 10) : 0;
   const minor = verMatch?.[2] ? Number.parseInt(verMatch[2], 10) : 0;
 
-  let score = major * 1000 + minor * 100;
-  if (lower.includes('flash')) score += 50;
-  if (lower.includes('lite')) score += 10;
-  if (lower.includes('pro')) score += 20;
+  let score = major * 100 + minor * 10;
+  // Always rank Flash models ahead of non-flash paid/preview models (e.g. carbon/pro)
+  if (lower.includes('flash')) score += 10_000;
+  if (lower.includes('lite')) score += 20;
+  else if (lower.includes('flash')) score += 25;
+  if (lower.includes('pro')) score += 15;
   if (lower.includes('preview') || lower.includes('exp')) score -= 15;
   return score;
 }
@@ -212,7 +214,7 @@ async function discoverGeminiModels(
       })
       .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a));
 
-    return candidates.slice(0, 5);
+    return candidates.slice(0, 8);
   } catch {
     return [];
   }
@@ -389,7 +391,8 @@ export async function POST(request: Request): Promise<Response> {
 
       let activeRes: Response | null = null;
       let lastModel = initialCandidates[0] ?? 'gemini-2.5-flash';
-      let allNotFound = true;
+      const shouldCascade = (status: number) =>
+        status === 404 || status === 429 || status === 403 || status === 400;
 
       for (const model of initialCandidates) {
         lastModel = model;
@@ -405,20 +408,19 @@ export async function POST(request: Request): Promise<Response> {
           activeRes = res;
           break;
         }
-        if (res.status !== 404) {
-          allNotFound = false;
-          activeRes = res;
+        activeRes = res;
+        if (!shouldCascade(res.status)) {
           break;
         }
       }
 
-      // If hardcoded/cached model returned 404, query available models on this API key
-      if (!activeRes && allNotFound) {
+      // If initial models failed with 404/429/403, discover active models and cascade
+      if ((!activeRes || !activeRes.ok) && (!activeRes || shouldCascade(activeRes.status))) {
         const discovered = await discoverGeminiModels(geminiKey, controller.signal);
         const triedSet = new Set(initialCandidates);
         const freshCandidates = discovered
           .filter((m) => !triedSet.has(m))
-          .slice(0, 3);
+          .slice(0, 6);
 
         for (const model of freshCandidates) {
           lastModel = model;
@@ -434,8 +436,8 @@ export async function POST(request: Request): Promise<Response> {
             activeRes = res;
             break;
           }
-          if (res.status !== 404) {
-            activeRes = res;
+          activeRes = res;
+          if (!shouldCascade(res.status)) {
             break;
           }
         }

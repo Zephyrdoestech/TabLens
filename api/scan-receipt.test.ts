@@ -298,6 +298,82 @@ describe('api/scan-receipt', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('gemini-3.5-flash:generateContent');
   });
 
+  it('prefers flash models over non-flash models and cascades past 429', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+
+    const calledModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/v1beta/models/gemini-2.5-flash:generateContent')) {
+        calledModels.push('gemini-2.5-flash');
+        return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
+      }
+      if (url === 'https://generativelanguage.googleapis.com/v1beta/models') {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-4-carbon',
+                supportedGenerationMethods: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-3.5-flash',
+                supportedGenerationMethods: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-2.5-flash-lite',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/v1beta/models/gemini-3.5-flash:generateContent')) {
+        calledModels.push('gemini-3.5-flash');
+        return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
+      }
+      if (url.includes('/v1beta/models/gemini-2.5-flash-lite:generateContent')) {
+        calledModels.push('gemini-2.5-flash-lite');
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        merchantName: 'Islandphoto Center, Inc.',
+                        items: [{ name: '2x2 ID Photo', quantity: 1, totalPrice: 120 }],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const res = await POST(
+      new Request('https://example.com/api/scan-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-real-ip': '8.8.8.8' },
+        body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    // Flash models tried before gemini-4-carbon, and 429 on gemini-3.5-flash cascaded cleanly
+    expect(calledModels).toEqual([
+      'gemini-2.5-flash',
+      'gemini-3.5-flash',
+      'gemini-2.5-flash-lite',
+    ]);
+  });
+
   it('enforces per-IP rate limit (429 after 15 requests)', async () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     globalThis.fetch = vi.fn().mockImplementation(async () =>
