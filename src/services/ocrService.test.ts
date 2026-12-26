@@ -97,6 +97,25 @@ describe('parseReceiptLines', () => {
     expect(result.items[1].totalPriceCents).toBe(125000);
     expect(result.items[2].totalPriceCents).toBe(45050);
   });
+
+  it('handles whole-peso currency amounts and filters Philippine BIR invoice summary rows', () => {
+    const result = parseReceiptLines([
+      { text: 'Islandphoto Center, Inc.', confidence: 0.9 },
+      { text: 'VAT Reg. TIN 000-124-462', confidence: 0.88 },
+      { text: '2x ID Photo Package ₱120', confidence: 0.82 },
+      { text: 'Vatable Sales 107.14', confidence: 0.9 },
+      { text: 'VAT-Exempt Sales 12.86', confidence: 0.9 },
+      { text: 'Add: VAT 12.86', confidence: 0.9 },
+      { text: 'Total Amount Due 120.00', confidence: 0.92 },
+    ]);
+
+    expect(result.merchantName).toBe('Islandphoto Center, Inc.');
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].name).toBe('ID Photo Package');
+    expect(result.items[0].quantity).toBe(2);
+    expect(result.items[0].totalPriceCents).toBe(12000);
+    expect(result.taxCents).toBe(1286);
+  });
 });
 
 describe('validateVisionPayload', () => {

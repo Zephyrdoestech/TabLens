@@ -42,6 +42,7 @@ interface ItemAssignerProps {
   onAddFriend: (name: string) => void;
   onRemoveFriend: (friendId: string) => void;
   onChangePaidBy: (friendId: string) => void;
+  onOpenSettings: () => void;
 }
 
 const CATEGORIES: ItemCategory[] = ['Food', 'Drinks', 'Groceries', 'Other'];
@@ -75,6 +76,7 @@ export function ItemAssigner({
   onAddFriend,
   onRemoveFriend,
   onChangePaidBy,
+  onOpenSettings,
 }: ItemAssignerProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -331,11 +333,62 @@ export function ItemAssigner({
       {/* Scrollable Line Items */}
       <div className="studio-scroll flex-1 divide-y divide-slate-100 overflow-y-auto">
         {receipt.items.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-10 text-center">
-            <p className="text-sm font-medium text-slate-700">No line items yet</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Upload a receipt or add a missed item below.
-            </p>
+          <div className="flex flex-col items-center justify-center p-6 text-center">
+            {receipt.ocrSource === 'tesseract' ? (
+              <div className="w-full max-w-sm rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-left">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      No printed line items detected
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                      Local Tesseract OCR works best on crisp printed receipts. Handwritten
+                      invoices, ruled table grids, or low-res photos need{' '}
+                      <strong>AI Vision Mode</strong> (Gemini or OpenAI), or you can add items
+                      manually while viewing the image.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Enable AI Vision Mode</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddMissed}
+                    className="btn-tactile inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Item Manually</span>
+                  </button>
+                </div>
+
+                {receipt.rawOcrText !== undefined && (
+                  <details className="mt-3 border-t border-amber-200/70 pt-2">
+                    <summary className="cursor-pointer text-[11px] font-medium text-amber-900 hover:underline">
+                      View raw OCR text
+                    </summary>
+                    <pre className="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap rounded-md bg-white/90 p-2 font-mono text-[10px] text-slate-600">
+                      {receipt.rawOcrText.trim() || '(no readable text detected)'}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-medium text-slate-700">No line items yet</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Upload a receipt or add a missed item below.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           receipt.items.map((item) => {

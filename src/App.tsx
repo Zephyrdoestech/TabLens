@@ -423,6 +423,7 @@ export function App() {
                   onAddFriend={handleAddFriend}
                   onRemoveFriend={handleRemoveFriend}
                   onChangePaidBy={setPaidByFriendId}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
                 />
               </div>
 

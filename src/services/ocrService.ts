@@ -200,7 +200,14 @@ export function categorizeItemName(name: string): ItemCategory {
 
 const NOISE_LINE_PATTERNS = [
   /\bsub[\s-]*total\b/i,
-  /\btotal\b/i,
+  /\btotal(\s+sales|\s+amount(\s+due)?)?\b/i,
+  /\bvatable\s+sales\b/i,
+  /\bvat[\s-]*exempt\b/i,
+  /\bzero[\s-]*rated\b/i,
+  /\bamount[\s-]*net[\s-]*of[\s-]*vat\b/i,
+  /\bwithholding\b|\bw\/h\s*tax\b/i,
+  /\bsc\/pwd\b|\bsole\s*parent\b/i,
+  /\bvat\s*reg\b|\btin\s*[:#]?\s*\d/i,
   /\bbalance\b/i,
   /\bamount\s+due\b/i,
   /\bchange\b/i,
@@ -286,9 +293,20 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
     const text = rawLine.text.trim();
     if (!text) return;
 
-    const priceMatch = text.match(
+    // Match decimal prices, currency-prefixed whole numbers (₱120, PHP 250, P120),
+    // or tabular trailing integers separated by 2+ spaces.
+    const decimalMatch = text.match(
       /(-?(?:₱|PHP|Php|P|\$)?\s*(?:\d{1,3}(?:,\d{3})+|\d{1,5})(?:[.,]\d{2}))\s*[A-Za-z]?$/
     );
+    const wholeCurrencyMatch = !decimalMatch
+      ? text.match(/(-?(?:₱|PHP|Php|P|\$)\s*(?:\d{1,3}(?:,\d{3})+|\d{1,5}))\s*$/)
+      : null;
+    const tabularWholeMatch =
+      !decimalMatch && !wholeCurrencyMatch
+        ? text.match(/\s{2,}(\d{2,5})\s*$/)
+        : null;
+
+    const priceMatch = decimalMatch ?? wholeCurrencyMatch ?? tabularWholeMatch;
     if (!priceMatch) return;
 
     const rawPriceStr = priceMatch[1];
@@ -299,7 +317,10 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
 
     const labelPart = text.slice(0, priceMatch.index).replace(/[.·_-]{2,}/g, ' ').trim();
 
-    if (/\b(sales\s*)?tax\b|\bhst\b|\bgst\b|\bvat\b/i.test(labelPart)) {
+    if (NOISE_LINE_PATTERNS.some((re) => re.test(labelPart))) {
+      return;
+    }
+    if (/\b(sales\s*)?tax\b|\bhst\b|\bgst\b|\b(add:\s*)?vat\b/i.test(labelPart)) {
       taxCents += parsedCents;
       return;
     }
@@ -309,10 +330,6 @@ export function parseReceiptLines(lines: RawOcrLine[]): ParsedReceiptResult {
     }
     if (isNegative || /\b(discount|promo|coupon|off)\b/i.test(labelPart)) {
       discountCents += parsedCents;
-      return;
-    }
-
-    if (NOISE_LINE_PATTERNS.some((re) => re.test(labelPart))) {
       return;
     }
 
@@ -379,27 +396,73 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
-function preprocessImageForOcr(img: HTMLImageElement): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || img.width;
-  canvas.height = img.naturalHeight || img.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return img.src;
+function preprocessImageForOcr(img: HTMLImageElement): {
+  dataUrl: string;
+  width: number;
+  height: number;
+} {
+  const natW = img.naturalWidth || img.width || 800;
+  const natH = img.naturalHeight || img.height || 1200;
+  const scale = natW < 1400 ? Math.min(3, Math.ceil(1600 / natW)) : 1;
 
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(natW * scale);
+  canvas.height = Math.round(natH * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: img.src, width: natW, height: natH };
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imageData.data;
 
-  const contrast = 1.25;
+  // Build luminance histogram for percentile auto-levels contrast stretch
+  const hist = new Uint32Array(256);
+  const pixelCount = data.length / 4;
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    hist[lum] += 1;
+  }
+
+  const lowTarget = Math.floor(pixelCount * 0.03);
+  const highTarget = Math.floor(pixelCount * 0.93);
+  let acc = 0;
+  let lowBound = 0;
+  let highBound = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= lowTarget) {
+      lowBound = v;
+      break;
+    }
+  }
+  acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= highTarget) {
+      highBound = v;
+      break;
+    }
+  }
+
+  const span = Math.max(24, highBound - lowBound);
   for (let i = 0; i < data.length; i += 4) {
     const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    const adjusted = Math.max(0, Math.min(255, (lum - 128) * contrast + 128));
-    data[i] = adjusted;
-    data[i + 1] = adjusted;
-    data[i + 2] = adjusted;
+    const stretched = Math.max(0, Math.min(255, ((lum - lowBound) / span) * 255));
+    data[i] = stretched;
+    data[i + 1] = stretched;
+    data[i + 2] = stretched;
   }
   ctx.putImageData(imageData, 0, 0);
-  return canvas.toDataURL('image/png');
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: canvas.width,
+    height: canvas.height,
+  };
 }
 
 export async function scanReceiptWithTesseract(
@@ -417,8 +480,8 @@ export async function scanReceiptWithTesseract(
   const imageWidth = img.naturalWidth || img.width || 800;
   const imageHeight = img.naturalHeight || img.height || 1200;
 
-  onProgress?.(15, 'Enhancing image contrast…');
-  const preprocessedUrl = preprocessImageForOcr(img);
+  onProgress?.(15, 'Enhancing image contrast & resolution…');
+  const preprocessed = preprocessImageForOcr(img);
 
   onProgress?.(25, 'Initializing Tesseract OCR…');
   const worker = await createWorker('eng', 1, {
@@ -431,7 +494,8 @@ export async function scanReceiptWithTesseract(
   });
 
   try {
-    const result = await worker.recognize(preprocessedUrl);
+    // Request blocks output explicitly so Tesseract.js v6 populates lines + bboxes
+    const result = await worker.recognize(preprocessed.dataUrl, {}, { blocks: true });
     onProgress?.(92, 'Extracting line items & prices…');
 
     const rawLines: RawOcrLine[] = [];
@@ -463,10 +527,16 @@ export async function scanReceiptWithTesseract(
     for (const line of collectedLines) {
       const normalizedBbox: BoundingBox | undefined = line.bbox
         ? {
-            x: Math.max(0, Math.min(1, line.bbox.x0 / imageWidth)),
-            y: Math.max(0, Math.min(1, line.bbox.y0 / imageHeight)),
-            width: Math.max(0.02, Math.min(1, (line.bbox.x1 - line.bbox.x0) / imageWidth)),
-            height: Math.max(0.015, Math.min(1, (line.bbox.y1 - line.bbox.y0) / imageHeight)),
+            x: Math.max(0, Math.min(1, line.bbox.x0 / preprocessed.width)),
+            y: Math.max(0, Math.min(1, line.bbox.y0 / preprocessed.height)),
+            width: Math.max(
+              0.02,
+              Math.min(1, (line.bbox.x1 - line.bbox.x0) / preprocessed.width)
+            ),
+            height: Math.max(
+              0.015,
+              Math.min(1, (line.bbox.y1 - line.bbox.y0) / preprocessed.height)
+            ),
           }
         : undefined;
 
@@ -607,7 +677,7 @@ export function validateVisionPayload(raw: unknown): {
   };
 }
 
-const VISION_SYSTEM_PROMPT = `Extract receipt data into strict JSON with this exact shape (all monetary values as plain numbers in Philippine Pesos / PHP):
+const VISION_SYSTEM_PROMPT = `Extract receipt or invoice data (including handwritten items, quantities, prices without .00 decimals, and Philippine BIR VAT invoices) into strict JSON with this exact shape (all monetary values as plain numbers in Philippine Pesos / PHP):
 {
   "merchantName": "string",
   "date": "YYYY-MM-DD",
@@ -621,11 +691,12 @@ const VISION_SYSTEM_PROMPT = `Extract receipt data into strict JSON with this ex
       "unitPrice": 0.00,
       "totalPrice": 0.00,
       "category": "Food" | "Drinks" | "Groceries" | "Other",
-      "confidence": 0.95
+      "confidence": 0.95,
+      "bbox": { "x": 0.1, "y": 0.3, "width": 0.8, "height": 0.05 }
     }
   ]
 }
-Return ONLY valid JSON without markdown fences.`;
+For bbox, estimate normalized 0..1 coordinates on the image for each item row. Return ONLY valid JSON without markdown fences.`;
 
 const VISION_TIMEOUT_MS = 25_000;
 
