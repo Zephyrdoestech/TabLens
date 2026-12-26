@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET, POST, resetRateLimitBuckets } from './scan-receipt';
+import {
+  GET,
+  POST,
+  resetCachedGeminiModel,
+  resetRateLimitBuckets,
+} from './scan-receipt';
 
 const SAMPLE_IMAGE_DATA_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
 
@@ -9,6 +14,7 @@ describe('api/scan-receipt', () => {
 
   beforeEach(() => {
     resetRateLimitBuckets();
+    resetCachedGeminiModel();
     delete process.env.GEMINI_API_KEY;
     delete process.env.OPENAI_API_KEY;
     delete process.env.ALLOWED_ORIGIN;
@@ -206,6 +212,90 @@ describe('api/scan-receipt', () => {
       generationConfig?: { thinkingConfig?: { thinkingBudget?: number } };
     };
     expect(sentBody.generationConfig?.thinkingConfig?.thinkingBudget).toBe(0);
+  });
+
+  it('discovers and caches an active Gemini model when default returns 404', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/v1beta/models/gemini-2.5-flash:generateContent')) {
+        return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
+      }
+      if (url === 'https://generativelanguage.googleapis.com/v1beta/models') {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/embedding-001',
+                supportedGenerationMethods: ['embedContent'],
+              },
+              {
+                name: 'models/gemini-2.5-flash-lite',
+                supportedGenerationMethods: ['generateContent'],
+              },
+              {
+                name: 'models/gemini-3.5-flash',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/v1beta/models/gemini-3.5-flash:generateContent')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        merchantName: 'Islandphoto Center, Inc.',
+                        date: '2025-07-14',
+                        tax: 12.86,
+                        tip: 0,
+                        discount: 0,
+                        items: [{ name: '2x2 Photo', quantity: 1, totalPrice: 120 }],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // First request triggers discovery and caches gemini-3.5-flash
+    const res1 = await POST(
+      new Request('https://example.com/api/scan-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-real-ip': '7.7.7.7' },
+        body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+      })
+    );
+    expect(res1.status).toBe(200);
+    const body1 = (await res1.json()) as { payload: { merchantName: string } };
+    expect(body1.payload.merchantName).toBe('Islandphoto Center, Inc.');
+
+    // Second request uses cached model directly without calling /v1beta/models again
+    fetchMock.mockClear();
+    const res2 = await POST(
+      new Request('https://example.com/api/scan-receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-real-ip': '7.7.7.7' },
+        body: JSON.stringify({ imageDataUrl: SAMPLE_IMAGE_DATA_URL }),
+      })
+    );
+    expect(res2.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('gemini-3.5-flash:generateContent');
   });
 
   it('enforces per-IP rate limit (429 after 15 requests)', async () => {

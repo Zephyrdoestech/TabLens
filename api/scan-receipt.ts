@@ -26,10 +26,30 @@ const RATE_LIMIT_MAX_REQUESTS = 15;
 const RATE_LIMIT_PRUNE_THRESHOLD = 500;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
+const EXCLUDED_MODEL_TOKENS = [
+  'embedding',
+  'tts',
+  'audio',
+  'imagen',
+  'veo',
+  'live',
+  'robotics',
+  'computer-use',
+  'learnlm',
+  'gemma',
+  'aqa',
+  'bisheng',
+];
+
 const rateLimitBuckets = new Map<string, number[]>();
+let cachedWorkingGeminiModel: string | null = null;
 
 export function resetRateLimitBuckets(): void {
   rateLimitBuckets.clear();
+}
+
+export function resetCachedGeminiModel(): void {
+  cachedWorkingGeminiModel = null;
 }
 
 function getAllowedOrigin(request: Request): { allowed: boolean; originHeader: string | null } {
@@ -145,6 +165,113 @@ function isRateLimited(ip: string, now = Date.now()): boolean {
   return false;
 }
 
+function scoreGeminiModel(id: string): number {
+  const lower = id.toLowerCase();
+  const verMatch = lower.match(/^gemini-(\d+)(?:\.(\d+))?/);
+  const major = verMatch ? Number.parseInt(verMatch[1], 10) : 0;
+  const minor = verMatch?.[2] ? Number.parseInt(verMatch[2], 10) : 0;
+
+  let score = major * 1000 + minor * 100;
+  if (lower.includes('flash')) score += 50;
+  if (lower.includes('lite')) score += 10;
+  if (lower.includes('pro')) score += 20;
+  if (lower.includes('preview') || lower.includes('exp')) score -= 15;
+  return score;
+}
+
+async function discoverGeminiModels(
+  apiKey: string,
+  signal: AbortSignal
+): Promise<string[]> {
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      method: 'GET',
+      signal,
+      headers: {
+        'x-goog-api-key': apiKey,
+      },
+    });
+    if (!res.ok) return [];
+
+    const data = (await res.json()) as {
+      models?: Array<{
+        name?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+
+    const candidates = (data.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => (m.name ?? '').replace(/^models\//, '').trim())
+      .filter((id) => {
+        const lower = id.toLowerCase();
+        return (
+          lower.startsWith('gemini-') &&
+          !EXCLUDED_MODEL_TOKENS.some((tok) => lower.includes(tok))
+        );
+      })
+      .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a));
+
+    return candidates.slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+async function callGeminiModel(
+  model: string,
+  apiKey: string,
+  mimeType: string,
+  base64Data: string,
+  signal: AbortSignal
+): Promise<Response> {
+  const sendRequest = (includeThinkingBudget: boolean) => {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    };
+    if (includeThinkingBudget) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    return fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent`,
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: VISION_SYSTEM_PROMPT },
+                { inline_data: { mime_type: mimeType, data: base64Data } },
+              ],
+            },
+          ],
+          generationConfig,
+        }),
+      }
+    );
+  };
+
+  const useThinkingZero = model === 'gemini-2.5-flash';
+  const res = await sendRequest(useThinkingBudgetFlag(useThinkingZero));
+  if (useThinkingZero && res.status === 400) {
+    return sendRequest(false);
+  }
+  return res;
+}
+
+function useThinkingBudgetFlag(enabled: boolean): boolean {
+  return enabled;
+}
+
 export async function GET(request: Request): Promise<Response> {
   const { allowed, originHeader } = getAllowedOrigin(request);
   const secHeaders = buildSecurityHeaders(originHeader);
@@ -251,49 +378,81 @@ export async function POST(request: Request): Promise<Response> {
     let rawJsonText = '';
 
     if (geminiKey) {
-      const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
-      const generationConfig: Record<string, unknown> = {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      };
-      if (model.startsWith('gemini-2.5-')) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          model
-        )}:generateContent`,
-        {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiKey,
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: VISION_SYSTEM_PROMPT },
-                  { inline_data: { mime_type: mimeType, data: base64Data } },
-                ],
-              },
-            ],
-            generationConfig,
-          }),
-        }
+      const envModel = process.env.GEMINI_MODEL?.trim();
+      const initialCandidates = Array.from(
+        new Set(
+          [envModel, cachedWorkingGeminiModel, 'gemini-2.5-flash'].filter(
+            (m): m is string => Boolean(m)
+          )
+        )
       );
 
-      if (!res.ok) {
+      let activeRes: Response | null = null;
+      let lastModel = initialCandidates[0] ?? 'gemini-2.5-flash';
+      let allNotFound = true;
+
+      for (const model of initialCandidates) {
+        lastModel = model;
+        const res = await callGeminiModel(
+          model,
+          geminiKey,
+          mimeType,
+          base64Data,
+          controller.signal
+        );
+        if (res.ok) {
+          cachedWorkingGeminiModel = model;
+          activeRes = res;
+          break;
+        }
+        if (res.status !== 404) {
+          allNotFound = false;
+          activeRes = res;
+          break;
+        }
+      }
+
+      // If hardcoded/cached model returned 404, query available models on this API key
+      if (!activeRes && allNotFound) {
+        const discovered = await discoverGeminiModels(geminiKey, controller.signal);
+        const triedSet = new Set(initialCandidates);
+        const freshCandidates = discovered
+          .filter((m) => !triedSet.has(m))
+          .slice(0, 3);
+
+        for (const model of freshCandidates) {
+          lastModel = model;
+          const res = await callGeminiModel(
+            model,
+            geminiKey,
+            mimeType,
+            base64Data,
+            controller.signal
+          );
+          if (res.ok) {
+            cachedWorkingGeminiModel = model;
+            activeRes = res;
+            break;
+          }
+          if (res.status !== 404) {
+            activeRes = res;
+            break;
+          }
+        }
+      }
+
+      if (!activeRes || !activeRes.ok) {
+        const statusCode = activeRes?.status ?? 404;
         return jsonResponse(
-          { error: `Receipt scanner upstream error (HTTP ${res.status}).` },
+          {
+            error: `Receipt scanner upstream error (HTTP ${statusCode} on ${lastModel}).`,
+          },
           502,
           secHeaders
         );
       }
 
-      const data = (await res.json()) as {
+      const data = (await activeRes.json()) as {
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string; thought?: boolean }> };
         }>;
